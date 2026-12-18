@@ -1,6 +1,6 @@
-# DevDeck
+# Sidekick
 
-A coding deck for working beside AI agents. Herdr's terminals stay in the middle, and a rounded right panel holds the five tools you reach for while an agent works: Git with a history graph, word-level diffs, compare against any branch and a review of what the agent changed; an Explorer with project search and a built-in editor; a Dev panel that runs your package.json, Makefile and other tasks, lists listening ports and shows type and lint errors; checklist Notes you can send straight to a running agent; and a reader for your OpenAPI file. Any of them opens full size as a tab with one click. A quick-open box, a space switcher that lists pinned, open and recent projects, and a status-bar chip that shows how much of your Claude and Codex limits is left complete it. It follows your Herdr theme and works on macOS, Linux and Windows.
+A sidekick for working with AI agents: see what your agent changed, check it, fix it and commit without leaving Herdr. Herdr's terminals stay in the middle, and a rounded right panel holds the five tools you reach for while an agent works: Git with a history graph, word-level diffs, compare against any branch and a review of what the agent changed; an Explorer with project search and a built-in editor; a Dev panel that runs your package.json, Makefile and other tasks, lists listening ports and shows type and lint errors; checklist Notes you can send straight to a running agent; and a reader for your OpenAPI file. Any of them opens full size as a tab with one click. A quick-open box, a space switcher that lists pinned, open and recent projects, and a status-bar chip that shows how much of your Claude and Codex limits is left complete it. It follows your Herdr theme and works on macOS, Linux and Windows.
 
 The window has three parts:
 - a sidebar with spaces and agents on the left;
@@ -9,7 +9,7 @@ The window has three parts:
 
 Every tool can also open as a big main-area tab (diff, compare, commit, history, review, file, search, problems, API).
 
-![DevDeck: quick open over the terminal, the Explorer on the right, and the Claude limits card](preview.png)
+![Sidekick: quick open over the terminal, the Explorer on the right, and the Claude limits card](preview.png)
 
 ## Features
 
@@ -93,7 +93,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 
 ## Built from
 
-- **Layout** `layouts/devdeck.json`, cloned from `main`. Tree:
+- **Layout** `layouts/sidekick.json`, cloned from `main`. Tree:
   - `root` (column, canvas; `titlebar: none`; traffic lights [12, 16]; `link_handlers: ["code-editor"]`)
     - `window-body` (row, 1 px border divider)
       - `sidebar` (column 268 px, min 44, max 480, chrome)

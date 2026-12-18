@@ -7,5 +7,5 @@ for m in api-docs code-editor devtools notes scratch quick-open projects ai-usag
 for m in ai-usage api-docs code-editor devicons devtools git-panel notes projects quick-open pane-header scratch tabs-graph; do
   rsync -a --delete --exclude '*.d.ts' --exclude jsconfig.json --exclude .DS_Store "$SRC/mods/$m/" "$here/mods/$m/"
 done
-cp "$SRC/layouts/main-graph.json" "$here/layouts/devdeck.json"
+cp "$SRC/layouts/main-graph.json" "$here/layouts/sidekick.json"
 echo "synced; review with: git status"

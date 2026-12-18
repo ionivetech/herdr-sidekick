@@ -7,7 +7,7 @@ if (-not (Test-Path (Join-Path $Dest "mods"))) {
   Write-Host "Herdr config folder not found: $Dest (start Herdr once, or set HERDR_APP_HOME)"; exit 1
 }
 $Here = $PSScriptRoot
-$Backup = Join-Path $Dest (".backup-devdeck-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+$Backup = Join-Path $Dest (".backup-sidekick-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
 
 function Put($Src, $Dst) {
   if (Test-Path $Dst) {
@@ -34,7 +34,7 @@ if (-not (Test-Path $Keys)) {
   if (-not $k.global) { $k | Add-Member -NotePropertyName global -NotePropertyValue ([pscustomobject]@{}) }
   foreach ($p in $ours.PSObject.Properties) {
     $have = $k.global.PSObject.Properties[$p.Name]
-    if ($have -and $have.Value -ne $p.Value) { Write-Host "shortcut $($p.Name) kept as $($have.Value) (DevDeck would use it for $($p.Value))" }
+    if ($have -and $have.Value -ne $p.Value) { Write-Host "shortcut $($p.Name) kept as $($have.Value) (Sidekick would use it for $($p.Value))" }
     elseif (-not $have) { $k.global | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value }
   }
   # UTF-8 without a BOM, which a JSON reader may refuse
@@ -44,6 +44,6 @@ if (-not (Test-Path $Keys)) {
 
 Write-Host ""
 Write-Host "Installed. Next:"
-Write-Host "  1. In Herdr, open Settings and choose the layout 'devdeck'."
+Write-Host "  1. In Herdr, open Settings and choose the layout 'sidekick'."
 Write-Host "  2. Install Git for Windows (git and its sh are used), or use Herdr with WSL."
 if ($Backup -and (Test-Path $Backup)) { Write-Host "Your previous files are in $Backup" }

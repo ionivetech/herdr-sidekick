@@ -1,4 +1,4 @@
-// DevDeck design system. One copy in every mod of the workspace; edit it here
+// Sidekick design system. One copy in every mod of the workspace; edit it here
 // (git-panel) and run extras/sync-from-live.sh, which copies it to the others.
 //
 // Principles
