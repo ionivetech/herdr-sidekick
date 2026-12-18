@@ -1,12 +1,12 @@
-# Herdr Workbench
+# Herdr DevDeck
 
 ## Git, files, tasks and API docs beside your agents.
 
-Workbench is one Herdr layout and twelve small mods. A right panel holds Git, an Explorer, a Dev panel, Notes and an OpenAPI reader, and any of them opens full size as a tab. You read what the agent changed, run the checks, fix a line and commit without leaving the window.
+DevDeck is one Herdr layout and twelve small mods. A right panel holds Git, an Explorer, a Dev panel, Notes and an OpenAPI reader, and any of them opens full size as a tab. You read what the agent changed, run the checks, fix a line and commit without leaving the window.
 
 It is not an IDE. It covers what a session with an agent needs: see the change, check it, make a small fix, commit. If you write most of your code by hand, keep your editor open.
 
-![Workbench: a terminal in the middle, the Git panel on the right, the AI usage chip in the status bar](preview.png)
+![DevDeck: a terminal in the middle, the Git panel on the right, the AI usage chip in the status bar](preview.png)
 
 *Every picture is the real app in a demo workspace with fictional projects, people and figures.*
 
@@ -142,27 +142,27 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ## Install
 
-Workbench runs on **macOS, Linux and Windows** (native, or Herdr's WSL mode).
+DevDeck runs on **macOS, Linux and Windows** (native, or Herdr's WSL mode).
 
-**From the Herdr gallery.** Ask the agent in Herdr: *"add herdr.dev/layouts/ionivetech/herdr-workbench"*. It copies the mods and the layout without overwriting yours, and asks before taking a key you already use. On Windows and Linux, have it use `extras/keys-windows-linux.json` for the shortcuts; `keys.json` holds the macOS ones.
+**From the Herdr gallery.** Ask the agent in Herdr: *"add herdr.dev/layouts/ionivetech/herdr-devdeck"*. It copies the mods and the layout without overwriting yours, and asks before taking a key you already use. On Windows and Linux, have it use `extras/keys-windows-linux.json` for the shortcuts; `keys.json` holds the macOS ones.
 
 **By hand on macOS or Linux:**
 
 ```sh
-git clone https://github.com/ionivetech/herdr-workbench && cd herdr-workbench
+git clone https://github.com/ionivetech/herdr-devdeck && cd herdr-devdeck
 ./install.sh
 ```
 
 **By hand on Windows** (PowerShell):
 
 ```powershell
-git clone https://github.com/ionivetech/herdr-workbench; cd herdr-workbench
+git clone https://github.com/ionivetech/herdr-devdeck; cd herdr-devdeck
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Then open Herdr's **Settings** and choose the layout **workbench**.
+Then open Herdr's **Settings** and choose the layout **devdeck**.
 
-Both scripts copy `mods/` and `layouts/` into your Herdr folder (`~/.config/herdr-app`; set `HERDR_APP_HOME` to change it) and add the shortcuts for your system to `keys.json`. Anything they would replace is first moved to a `.backup-workbench-<time>` folder there; nothing is deleted. A key you already use stays yours, and the script tells you which ones it left.
+Both scripts copy `mods/` and `layouts/` into your Herdr folder (`~/.config/herdr-app`; set `HERDR_APP_HOME` to change it) and add the shortcuts for your system to `keys.json`. Anything they would replace is first moved to a `.backup-devdeck-<time>` folder there; nothing is deleted. A key you already use stays yours, and the script tells you which ones it left.
 
 **Claude limits in the status bar** (optional): add the three lines from `extras/claude-statusline-snippet.sh` to your Claude Code statusline script. Codex limits need no setup.
 
@@ -220,7 +220,7 @@ Hints inside the panels read your `keys.json`, so they show your own keys if you
 ## Files
 
 ```
-layouts/workbench.json   the layout
+layouts/devdeck.json   the layout
 mods/
   tabs-graph     top bar: space button, tabs, panel switch
   projects       space switcher

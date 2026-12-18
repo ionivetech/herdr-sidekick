@@ -6,7 +6,7 @@ DEST="${HERDR_APP_HOME:-${HERDR_HOME:-$HOME/.config/herdr-app}}"
 [ -d "$DEST/mods" ] || { echo "Herdr config folder not found: $DEST (set HERDR_APP_HOME to change it)"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 stamp=$(date +%Y%m%d-%H%M%S)
-backup="$DEST/.backup-workbench-$stamp"
+backup="$DEST/.backup-devdeck-$stamp"
 put() { # src dst
   if [ -e "$2" ]; then mkdir -p "$backup"; mv "$2" "$backup/$(basename "$2")"; echo "backed up $(basename "$2")"; fi
   # copy beside it, then rename in one step: a running Herdr that saw main.js before mod.json would pin the mod into the layout
@@ -31,7 +31,7 @@ path, snip = sys.argv[1], sys.argv[2]
 keys, ours = json.load(open(path)), json.load(open(snip))["global"]
 g = keys.setdefault("global", {})
 for k, v in ours.items():
-    if g.get(k) not in (None, v): print(f"shortcut {k} kept as {g[k]} (Workbench would use it for {v}; rebind by hand if you want)")
+    if g.get(k) not in (None, v): print(f"shortcut {k} kept as {g[k]} (DevDeck would use it for {v}; rebind by hand if you want)")
     else: g[k] = v
 json.dump(keys, open(path, "w"), indent=2, ensure_ascii=False); open(path, "a").write("\n")
 PY
@@ -39,6 +39,6 @@ PY
 fi
 echo
 echo "Installed. Next:"
-echo "  1. In Herdr, open Settings and choose the layout 'workbench'."
+echo "  1. In Herdr, open Settings and choose the layout 'devdeck'."
 echo "  2. Optional: Claude limits in the status bar (see extras/claude-statusline-snippet.sh)."
 [ -d "$backup" ] && echo "Your previous copies are in $backup"

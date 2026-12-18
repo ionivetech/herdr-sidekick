@@ -1,13 +1,13 @@
-# Workbench
+# DevDeck
 
-A coding workbench around Herdr's terminals and agents. The window has three parts:
+A coding deck around Herdr's terminals and agents. The window has three parts:
 - a sidebar with spaces and agents on the left;
 - the terminal tab area in the middle, with a top bar (space switcher button, tabs, tools and a Git · Explorer · Dev · Notes · API switch);
 - a right panel, 420 px wide and rounded, that holds one of five tools at a time, with a full-width 28 px status bar along the bottom showing Claude/Codex usage.
 
 Every tool can also open as a big main-area tab (diff, compare, commit, history, review, file, search, problems, API).
 
-![Workbench](preview.png)
+![DevDeck](preview.png)
 
 ## What you see
 
@@ -77,7 +77,7 @@ Every tool can also open as a big main-area tab (diff, compare, commit, history,
 
 ## Built from
 
-- **Layout** `layouts/workbench.json`, cloned from `main`. Tree:
+- **Layout** `layouts/devdeck.json`, cloned from `main`. Tree:
   - `root` (column, canvas; `titlebar: none`; traffic lights [12, 16]; `link_handlers: ["code-editor"]`)
     - `window-body` (row, 1 px border divider)
       - `sidebar` (column 268 px, min 44, max 480, chrome)

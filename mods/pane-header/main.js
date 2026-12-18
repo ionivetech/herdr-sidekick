@@ -1,4 +1,4 @@
-// Workbench copy of Herdr's "pane" header mod. Only change: mod panes show their tab's name.
+// DevDeck copy of Herdr's "pane" header mod. Only change: mod panes show their tab's name.
 // A pane's header, for layouts that frame their panes:
 //   { "tab": "active", "pane": { "header": { "content": { "mod": "pane" } } } }
 // Shows the program's icon (the app's program table), the agent's name or
@@ -61,7 +61,7 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    // Workbench: a mod pane shows its tab's name ("API · openapi.yaml"), not the mod's folder name
+    // DevDeck: a mod pane shows its tab's name ("API · openapi.yaml"), not the mod's folder name
     const tabName = p.mod && !p.name ? spaces().flatMap((s) => s.tabs).find((x) => x.id === p.tab && x.named)?.name : null;
     const name = p.name || tabName || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
