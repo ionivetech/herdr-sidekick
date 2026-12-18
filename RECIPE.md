@@ -15,7 +15,7 @@ Every tool can also open as a big main-area tab (diff, compare, commit, history,
 
 Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windows-linux.json`).
 
-- **Git** (⌘⇧G): staged and changed files, a commit graph, side-by-side diffs with the changed words highlighted, stage a single hunk, compare with any branch, resolve merge conflicts, stash, and review everything an agent changed since it started.
+- **Git** (⌘⇧G): staged and changed files (new, edited and deleted, all in one list), syntax-coloured code, a commit graph, side-by-side diffs with the changed words highlighted, stage a single hunk, compare with any branch, resolve merge conflicts, stash, and review everything an agent changed since it started.
 - **Explorer** (⌘⇧E): a file tree with git status, search and replace across the project, and file tabs with find and replace, an outline, blame, local history and previews for Markdown, JSON and CSV.
 - **Dev** (⌘⇧R): one-click tasks from package.json, Makefile, justfile, Taskfile and more; listening ports with a Stop button; type and lint errors from tsc, eslint, go vet or ruff; and an `.env` viewer whose values stay hidden until you click.
 - **Notes** (⌘⇧N): a checklist per space. Send an item to the agent that is running, or start Claude or Codex with it. Scratch notes open on ⌘⇧O.

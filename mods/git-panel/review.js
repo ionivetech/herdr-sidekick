@@ -3,6 +3,7 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, shared, setShared, agents, panes, spaces, notify, run, theme, settings, appHome, writeTextFile, window } from "herdr";
 import { parseDiff, openInEditor, codeLook } from "./diff.js";
 import { hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
+import { langOf, codeColors, pieces } from "./syntax.js";
 import { ICON, baseName, fileIcon } from "./lib.js";
 import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, unix } from "./ui.js";
 
@@ -243,8 +244,11 @@ export class ReviewTab {
       .child(risky(`rr-${fi}`, "Revert file", `f:${f.path}`, (cx) => this.revert(f.patch, cx, f.path), "Put this whole file back as it was"))
       .child(u.button(`ra-${fi}`, "Accept file", (cx) => this.accept(f.patch, cx, f.path), { size: "sm", disabled: busy, tip: "Keep every change in this file" }));
     const tab = (x) => (x || " ").replace(/\t/g, "    ");
-    const fits = (x) => tab(x).length * 7.3 < (this.rw ?? 800) - 48 - 14 - 30;
-    const text = (y, word) => (!y.w || !fits(y.s) ? tab(y.s).replace(/(\S{80})(?=\S)/g, "$1\u200b")
+    const fits = (x) => tab(x).length * CODE.cw < (this.rw ?? 800) - 59 - 14 - 30;
+    const lang = langOf(f.path), cc = codeColors(t);
+    const text = (y, word) => (lang && y.s && y.s.length <= 400 && fits(y.s)
+      ? h_flex().flex_none().children(pieces(lang, y.s.replace(/\r$/, ""), y.w && word ? y.w : null, cc).map((p) => div().flex_none().when(!!p.color, (el) => el.text_color(p.color)).when(p.hot, (el) => el.bg(word).rounded(2)).child(tab(p.text))))
+      : !y.w || !fits(y.s) ? tab(y.s).replace(/(\S{80})(?=\S)/g, "$1\u200b")
       : h_flex().flex_none().children([y.s.slice(0, y.w[0]), y.s.slice(...y.w), y.s.slice(y.w[1])].map((x, i) => div().flex_none().when(i === 1, (el) => el.bg(word).rounded(2)).child(tab(x)))));
     const out = [];
     let shown = 0, hi = 0;

@@ -4,6 +4,7 @@ import { exec, panes, spaces, shared, setShared, run, theme, settings, window, n
 import { palette, ui, GT, TYPE, ICO, RADIUS, ROW as UROW, unix } from "./ui.js";
 import { partialPatch, parseConflicts, resolveConflict } from "./patch.js";
 import { parseDiff, hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
+import { langOf, codeColors, pieces } from "./syntax.js";
 import { fileIcon } from "./lib.js";
 
 export { parseDiff };
@@ -73,7 +74,7 @@ export class DiffTab {
   init(cx, p) {
     // embedded: drawn inside another tab (Compare), so it is never "the tab that shows this diff"
     this.spec = p.diff; this.paneId = p.pane; this.embedded = !!p.embedded; this.kb = cx.focus_handle(); this.armed = false; this.paneTitle = p.diff.title; this.id = null; this.tries = p.embedded ? Infinity : 0; this.resolveTab();
-    this.sel = new Set(); this.anchor = null;
+    this.sel = new Set(); this.anchor = null; this.lang = langOf(p.diff.path);
     this.mode = null; this.wrap = true; this.full = false; this.limit = CAP; this.width = 1100; this.raw = null; this.parsed = null; this.error = null; this.loading = true;
     if (!p.embedded) cx.timer.every(1000, () => this.resolveTab()); // embedded copies are made per selection: no timer to pile up
     cx.spawn(async (cx) => { await this.load(); this.loading = false; cx.notify(); });
@@ -335,10 +336,15 @@ export class DiffTab {
         .hover((el) => el.bg(tint(c, t.accent, 0.22))).on_click((e, cx) => this.pick(y.k, e, cx)) : g;
     };
     // the changed middle of a paired line gets the strong tint; wrapping, only when the line fits one row (split boxes do not wrap as one text)
+    // Syntax colours too, when the line fits one row (a wrapped long line stays plain, as before).
+    const cc = codeColors(t);
     const textOf = (y, word) => {
       const raw = y?.s ?? "";
-      if (!y?.w || !word || (this.wrap && tab(raw).length * CW > colW - 12)) return fold(tab(raw), this.wrap);
-      const [a, b] = y.w;
+      const fits = !(this.wrap && tab(raw).length * CW > colW - 12), w = y?.w && word && fits ? y.w : null;
+      if (this.lang && raw && fits && raw.length <= 400)
+        return h_flex().flex_none().children(pieces(this.lang, raw.replace(/\r$/, ""), w, cc).map((p) => div().flex_none().when(!!p.color, (el) => el.text_color(p.color)).when(p.hot, (el) => el.bg(word).rounded(2)).child(tab(p.text))));
+      if (!w) return fold(tab(raw), this.wrap);
+      const [a, b] = w;
       return h_flex().flex_none().children([raw.slice(0, a), raw.slice(a, b), raw.slice(b)].map((x, i) => div().flex_none().when(i === 1, (el) => el.bg(word).rounded(2)).child(tab(x))));
     };
     const cell = (content, c) => div().w(colW).min_h(ROW).flex_none().px(6).py(2).overflow_hidden().when(this.wrap, (el) => el.whitespace_normal()).when(!this.wrap, (el) => el.whitespace_nowrap()).bg(c).child(content ?? "");
@@ -367,7 +373,7 @@ export class DiffTab {
           .child(gut(R?.n, rg, chg && R, { side: "r", bar: chg && R ? t.success : null, edge: true }))
           .child(cell(textOf(R, chg ? look.addWord : null), on(chg && R, rc))));
       } else if (!chg) {
-        out.push(h_flex().items_stretch().min_h(ROW).w(total).child(gut(x.l, bg)).child(gut(x.r, bg, null, { bar: false, edge: true })).child(sign("", bg, t.dim)).child(cell(fold(tab(x.s), this.wrap), bg)));
+        out.push(h_flex().items_stretch().min_h(ROW).w(total).child(gut(x.l, bg)).child(gut(x.r, bg, null, { bar: false, edge: true })).child(sign("", bg, t.dim)).child(cell(textOf({ s: x.s }, null), bg)));
       } else {
         if (x.L) out.push(h_flex().items_stretch().min_h(ROW).w(total).child(gut(x.L.n, look.delGut, x.L, { side: "l", bar: t.danger })).child(gut(null, look.delGut, x.L, { side: "r", bar: false, edge: true }))
           .child(sign("−", on(x.L, look.del), t.danger)).child(cell(textOf(x.L, look.delWord), on(x.L, look.del))));
