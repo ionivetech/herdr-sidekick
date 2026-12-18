@@ -173,7 +173,7 @@ export function ui(t0, iconPath) {
             .when(!!onTitle, (el) => el.on_click((_e, cx) => onTitle(cx)))
             .child(div().min_w(0).truncate().font_semibold().text_size(TYPE.title).text_color(t.foreground).child(title))
             .when(!!onTitle || !!titlePopover, (el) => el.child(ico("chevron-down", 12).text_color(t.dim)));
-          return titlePopover ? h_flex().min_w(0).child(titlePopover(row)) : row;
+          return titlePopover ? h_flex().w_full().min_w(0).overflow_hidden().child(titlePopover(row)) : row;
         })())
         .when(!!subtitle, (el) => el.child(div().w_full().truncate().text_size(TYPE.meta).text_color(t.dim).child(subtitle))))
       .child(h_flex().flex_none().gap(2).items_center().children(actions));
