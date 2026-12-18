@@ -6,7 +6,7 @@ DevDeck is one Herdr layout and twelve small mods. A right panel holds Git, an E
 
 It is not an IDE. It covers what a session with an agent needs: see the change, check it, make a small fix, commit. If you write most of your code by hand, keep your editor open.
 
-![DevDeck: a terminal in the middle, the Git panel on the right, the AI usage chip in the status bar](preview.png)
+![DevDeck: quick open over the terminal, the Explorer on the right, and the Claude limits card](preview.png)
 
 *Every picture is the real app in a demo workspace with fictional projects, people and figures.*
 

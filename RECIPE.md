@@ -9,7 +9,21 @@ The window has three parts:
 
 Every tool can also open as a big main-area tab (diff, compare, commit, history, review, file, search, problems, API).
 
-![DevDeck](preview.png)
+![DevDeck: quick open over the terminal, the Explorer on the right, and the Claude limits card](preview.png)
+
+## Features
+
+Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windows-linux.json`).
+
+- **Git** (⌘⇧G): staged and changed files, a commit graph, side-by-side diffs with the changed words highlighted, stage a single hunk, compare with any branch, resolve merge conflicts, stash, and review everything an agent changed since it started.
+- **Explorer** (⌘⇧E): a file tree with git status, search and replace across the project, and file tabs with find and replace, an outline, blame, local history and previews for Markdown, JSON and CSV.
+- **Dev** (⌘⇧R): one-click tasks from package.json, Makefile, justfile, Taskfile and more; listening ports with a Stop button; type and lint errors from tsc, eslint, go vet or ruff; and an `.env` viewer whose values stay hidden until you click.
+- **Notes** (⌘⇧N): a checklist per space. Send an item to the agent that is running, or start Claude or Codex with it. Scratch notes open on ⌘⇧O.
+- **API** (⌘⇧A): finds your OpenAPI or Swagger file and lists every endpoint with its parameters, request examples and response schemas.
+- **Quick open** (⌘O): fuzzy file search, `name:42` to jump to a line, and a text search tab.
+- **Space switcher** (⌘E): pinned, open and recent projects with their branch; paste a path to open a new space.
+- **AI usage**: your Claude and Codex limits in the status bar, with a pace marker; hover for the 5-hour and weekly windows.
+- **Big tabs**: every panel has a ⤢ button that opens it full size, with the side panel closing to make room.
 
 ## What you see
 
