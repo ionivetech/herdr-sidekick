@@ -1,6 +1,8 @@
 # DevDeck
 
-A coding deck around Herdr's terminals and agents. The window has three parts:
+A coding deck for working beside AI agents. Herdr's terminals stay in the middle, and a rounded right panel holds the five tools you reach for while an agent works: Git with a history graph, word-level diffs, compare against any branch and a review of what the agent changed; an Explorer with project search and a built-in editor; a Dev panel that runs your package.json, Makefile and other tasks, lists listening ports and shows type and lint errors; checklist Notes you can send straight to a running agent; and a reader for your OpenAPI file. Any of them opens full size as a tab with one click. A quick-open box, a space switcher that lists pinned, open and recent projects, and a status-bar chip that shows how much of your Claude and Codex limits is left complete it. It follows your Herdr theme and works on macOS, Linux and Windows.
+
+The window has three parts:
 - a sidebar with spaces and agents on the left;
 - the terminal tab area in the middle, with a top bar (space switcher button, tabs, tools and a Git · Explorer · Dev · Notes · API switch);
 - a right panel, 420 px wide and rounded, that holds one of five tools at a time, with a full-width 28 px status bar along the bottom showing Claude/Codex usage.
