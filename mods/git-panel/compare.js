@@ -7,7 +7,7 @@ import { fileIcon } from "./lib.js";
 
 // Compare with any branch, like a pull request before you open it: every file that differs between the
 // merge base with that branch and your working tree (commits and uncommitted edits), as a list on the
-// left and the file's diff on the right, in one big tab. Read-only. New files git doesn't track yet are left out.
+// left and the file's diff on the right, in one big tab. Read-only. New files git doesn't track yet are listed too (status U), as all-added diffs.
 // Conflicts: `git merge-tree` merges the branch into HEAD in memory (nothing is touched) and names the files
 // that would conflict; an uncommitted edit to a file the branch also changed is flagged as "may conflict".
 
@@ -41,8 +41,8 @@ export class CompareTab {
     this.ticking = true;
     cx.spawn(async (cx) => {
       try {
-        const [h, n] = await Promise.all([this.git(["rev-parse", "HEAD"]), this.git(["diff", "--numstat", "--no-renames", this.mb])]);
-        if (this.sig !== h.stdout + n.stdout) await this.load(cx);
+        const [h, n, o] = await Promise.all([this.git(["rev-parse", "HEAD"]), this.git(["diff", "--numstat", "--no-renames", this.mb]), this.git(["ls-files", "--others", "--exclude-standard", "-z"])]);
+        if (this.sig !== h.stdout + n.stdout + o.stdout) await this.load(cx);
         else if (this.diff && await this.diff.load()) cx.notify();
       } finally { this.ticking = false; }
     });
@@ -80,8 +80,8 @@ export class CompareTab {
     if (mb.code !== 0) { this.error = `No common history with ${this.base}.`; this.loading = false; cx.notify(); return; }
     this.mb = mb.stdout.trim();
     const hd = await this.git(["rev-parse", "HEAD"]);
-    const [ns, st, ah, mt, theirs, dirty] = await Promise.all([this.git(["diff", "--name-status", "--no-renames", this.mb]), this.git(["diff", "--numstat", "--no-renames", this.mb]), this.git(["rev-list", "--count", `${this.mb}..HEAD`]),
-      this.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", this.base, "HEAD"]), this.git(["diff", "--name-only", "--no-renames", this.mb, this.base]), this.git(["diff", "--name-only", "--no-renames", "HEAD"])]);
+    const [ns, st, ah, mt, theirs, dirty, other] = await Promise.all([this.git(["diff", "--name-status", "--no-renames", this.mb]), this.git(["diff", "--numstat", "--no-renames", this.mb]), this.git(["rev-list", "--count", `${this.mb}..HEAD`]),
+      this.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", this.base, "HEAD"]), this.git(["diff", "--name-only", "--no-renames", this.mb, this.base]), this.git(["diff", "--name-only", "--no-renames", "HEAD"]), this.git(["ls-files", "--others", "--exclude-standard", "-z"])]);
     // exit 1 = conflicts: the first line is the merged tree, the rest the conflicted paths (git 2.38+; older git: no flags)
     const hard = new Set(mt.code === 1 ? mt.stdout.split("\n").slice(1).filter(Boolean) : []);
     const changedThere = new Set(theirs.stdout.split("\n").filter(Boolean));
@@ -90,8 +90,14 @@ export class CompareTab {
     const num = new Map(st.stdout.split("\n").filter(Boolean).map((l) => { const [a, d, ...p] = l.split("\t"); return [p.join("\t"), { adds: a, dels: d }]; }));
     this.files = ns.stdout.split("\n").filter(Boolean).map((l) => { const [s, ...p] = l.split("\t"), path = p.join("\t"); return { status: s[0], path, conflict: hard.has(path) ? "hard" : soft.has(path) ? "soft" : null, ...(num.get(path) ?? { adds: "-", dels: "-" }) }; })
       .sort((a, b) => (a.conflict === "hard" ? 0 : a.conflict ? 1 : 2) - (b.conflict === "hard" ? 0 : b.conflict ? 1 : 2)); // conflicts first
+    // files git doesn't track yet (not ignored): all lines added. Counts come from one `git grep --no-index -c`.
+    const fresh = other.stdout.split("\0").filter(Boolean).slice(0, 300);
+    if (fresh.length) {
+      const cnt = new Map((await this.git(["grep", "--no-index", "-c", "", "--", ...fresh])).stdout.split("\n").filter(Boolean).map((l) => { const k = l.lastIndexOf(":"); return [l.slice(0, k), l.slice(k + 1)]; }));
+      this.files.push(...fresh.map((path) => ({ status: "U", path, conflict: null, adds: cnt.get(path) ?? "-", dels: "0" })));
+    }
     this.conflicts = this.files.filter((f) => f.conflict === "hard").length; this.maybe = this.files.filter((f) => f.conflict === "soft").length;
-    this.ahead = +ah.stdout.trim() || 0; this.error = null; this.loading = false; this.sig = hd.stdout + st.stdout;
+    this.ahead = +ah.stdout.trim() || 0; this.error = null; this.loading = false; this.sig = hd.stdout + st.stdout + other.stdout;
     const keep = this.files.find((f) => f.path === this.sel?.path) ?? this.files[0];
     // the same file stays open as it is (scroll and all); its diff just reloads in place
     if (keep && this.diff && keep.path === this.sel?.path && keep.status === this.sel.status) { this.sel = keep; this.list.sel = this.files.indexOf(keep); await this.diff.load(); }
@@ -103,13 +109,13 @@ export class CompareTab {
     this.list.sel = this.files?.indexOf(f) ?? null;
     if (!reload && this.sel?.path === f.path) return;
     this.sel = f; this.diff = new DiffTab();
-    this.diff.init(cx, { embedded: true, diff: { kind: "worktree", ref: this.mb, path: f.path, root: this.root, on: this.on, status: f.status, title: f.path, label: `vs ${this.base}` } });
+    this.diff.init(cx, { embedded: true, diff: f.status === "U" ? { kind: "files", a: "/dev/null", b: f.path, path: f.path, root: this.root, on: this.on, status: "A", title: f.path, label: "new file" } : { kind: "worktree", ref: this.mb, path: f.path, root: this.root, on: this.on, status: f.status, title: f.path, label: `vs ${this.base}` } });
     cx.notify();
   }
 
   render(cx) {
     const t = palette(theme()), u = ui(t, (n) => `mods/git-panel/icons/${n}.svg`), files = this.files ?? [], focused = this.kb.is_focused();
-    const color = (s) => (s === "A" ? t.success : s === "D" ? t.danger : t.warning);
+    const color = (s) => (s === "A" || s === "U" ? t.success : s === "D" ? t.danger : t.warning);
     // branch picker: a search box over every branch, scrolling; ↑↓ Enter pick, Esc closes
     const shown = this.shownBases().slice(0, 300);
     const picker = u.float(v_flex().w(340).p(5))
