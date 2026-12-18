@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 // syntax.js imports Herdr's runtime; stub the two imports so it runs in plain node
 const src = readFileSync(new URL("../mods/git-panel/syntax.js", import.meta.url), "utf8")
   .replace('import { settings } from "herdr";', "const settings = () => ({ dark: true });")
-  .replace('import { vivid } from "./ui.js";', "const vivid = (c) => c;");
+  .replace('import { mix, vivid } from "./ui.js";', "const mix = (a) => a, vivid = (c) => c;");
 const { tokens, pieces, langOf } = await import(`data:text/javascript;base64,${Buffer.from(src).toString("base64")}`);
 const j = (l, s) => tokens(l, s).map(([t, r]) => `${r ?? "-"}:${t}`).join("|");
 assert.equal(langOf("internal/app/config.go"), "go"); assert.equal(langOf("README"), null); assert.equal(langOf("a/Makefile"), "sh");

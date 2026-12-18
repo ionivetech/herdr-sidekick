@@ -1,5 +1,5 @@
 import { settings } from "herdr";
-import { vivid } from "./ui.js";
+import { mix, vivid } from "./ui.js";
 
 // A light, one-line-at-a-time highlighter so a diff reads like an editor: keywords, strings, comments,
 // numbers, calls, types, and keys in YAML/JSON. It is not a parser.
@@ -88,10 +88,13 @@ export function tokens(lang, line) {
   return out;
 }
 
-// Colours for the roles, from the theme's palette (so they follow dark and light themes).
+// Colours for the roles: halfway between the palette's vivid colours (strong) and the theme's own ANSI colours
+// (pale), so a long diff is easy on the eyes. PALE is the share of the theme's own colour: 0 = vivid, 1 = pale.
+const PALE = 0.5;
 export function codeColors(t) {
   const dark = settings().dark !== false;
-  return { kw: t.ai, str: t.success, com: t.dim, fn: vivid(t.ansi4, dark, t.background), type: t.warning, num: t.info, prop: t.danger };
+  const c = (vividColor, own) => mix(vividColor, own ?? vividColor, PALE);
+  return { kw: c(t.ai, t.ansi5), str: c(t.success, t.ansi2), com: t.dim, fn: c(vivid(t.ansi4, dark, t.background), t.ansi4), type: c(t.warning, t.ansi3), num: c(t.info, t.ansi6), prop: c(t.danger, t.ansi1) };
 }
 
 // The pieces to draw for one line: syntax tokens cut at the changed-word range [a, b) -> [{ text, color, hot }]
