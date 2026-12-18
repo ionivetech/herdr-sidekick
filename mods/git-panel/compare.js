@@ -1,6 +1,6 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, ScrollHandle } from "gpui-base";
-import { exec, panes, spaces, run, theme } from "herdr";
+import { exec, panes, spaces, run, theme, window } from "herdr";
 import { DiffTab } from "./diff.js";
 import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO, RADIUS } from "./ui.js";
 import { fileIcon } from "./lib.js";
@@ -30,6 +30,22 @@ export class CompareTab {
     this.find.on("submit", (_e, cx) => { if (this.pick.sel != null) return; const b = this.shownBases()[0]; if (b) this.useBase(b, cx); }); // Enter on a picked row is listKeys' job
     this.st = splitState("compare", 340); this.kb = cx.focus_handle(); this.list = { sel: null }; this.pick = { sel: null }; this.scroll = VirtualListScrollHandle.new(); this.pickScroll = ScrollHandle.new(); this.ahead = 0; this.files = null; this.sel = null; this.diff = null; this.error = null; this.menu = false; this.loading = true;
     cx.spawn(async (cx) => { await this.detect(); await this.load(cx); });
+    cx.timer.every(3000, (cx) => this.tick(cx));
+  }
+
+  // Follows the work while an agent edits: the file list reloads when HEAD or the numbers change, the open diff when its text does.
+  // Only while this is the tab you are looking at.
+  tick(cx) {
+    if (this.loading || this.ticking || !this.mb || this.menu || window()?.active === false) return;
+    if (spaces().find((s) => s.active)?.tabs?.find((t) => t.active)?.name !== tabName(this.root)) return;
+    this.ticking = true;
+    cx.spawn(async (cx) => {
+      try {
+        const [h, n] = await Promise.all([this.git(["rev-parse", "HEAD"]), this.git(["diff", "--numstat", "--no-renames", this.mb])]);
+        if (this.sig !== h.stdout + n.stdout) await this.load(cx);
+        else if (this.diff && await this.diff.load()) cx.notify();
+      } finally { this.ticking = false; }
+    });
   }
 
   git(args) { return exec("git", ["-c", "core.fsmonitor=false", "-c", "core.quotepath=false", ...args], { cwd: this.root, on: this.on, timeout: 30000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e?.message ?? e) })); }
@@ -63,6 +79,7 @@ export class CompareTab {
     const mb = await this.git(["merge-base", this.base, "HEAD"]);
     if (mb.code !== 0) { this.error = `No common history with ${this.base}.`; this.loading = false; cx.notify(); return; }
     this.mb = mb.stdout.trim();
+    const hd = await this.git(["rev-parse", "HEAD"]);
     const [ns, st, ah, mt, theirs, dirty] = await Promise.all([this.git(["diff", "--name-status", "--no-renames", this.mb]), this.git(["diff", "--numstat", "--no-renames", this.mb]), this.git(["rev-list", "--count", `${this.mb}..HEAD`]),
       this.git(["merge-tree", "--write-tree", "--name-only", "--no-messages", this.base, "HEAD"]), this.git(["diff", "--name-only", "--no-renames", this.mb, this.base]), this.git(["diff", "--name-only", "--no-renames", "HEAD"])]);
     // exit 1 = conflicts: the first line is the merged tree, the rest the conflicted paths (git 2.38+; older git: no flags)
@@ -74,9 +91,11 @@ export class CompareTab {
     this.files = ns.stdout.split("\n").filter(Boolean).map((l) => { const [s, ...p] = l.split("\t"), path = p.join("\t"); return { status: s[0], path, conflict: hard.has(path) ? "hard" : soft.has(path) ? "soft" : null, ...(num.get(path) ?? { adds: "-", dels: "-" }) }; })
       .sort((a, b) => (a.conflict === "hard" ? 0 : a.conflict ? 1 : 2) - (b.conflict === "hard" ? 0 : b.conflict ? 1 : 2)); // conflicts first
     this.conflicts = this.files.filter((f) => f.conflict === "hard").length; this.maybe = this.files.filter((f) => f.conflict === "soft").length;
-    this.ahead = +ah.stdout.trim() || 0; this.error = null; this.loading = false;
+    this.ahead = +ah.stdout.trim() || 0; this.error = null; this.loading = false; this.sig = hd.stdout + st.stdout;
     const keep = this.files.find((f) => f.path === this.sel?.path) ?? this.files[0];
-    if (keep) this.select(keep, cx, true); else { this.sel = null; this.diff = null; }
+    // the same file stays open as it is (scroll and all); its diff just reloads in place
+    if (keep && this.diff && keep.path === this.sel?.path && keep.status === this.sel.status) { this.sel = keep; this.list.sel = this.files.indexOf(keep); await this.diff.load(); }
+    else if (keep) this.select(keep, cx, true); else { this.sel = null; this.diff = null; }
     cx.notify();
   }
 
