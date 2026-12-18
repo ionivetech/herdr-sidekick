@@ -2,7 +2,11 @@
 // test: node --input-type=module -e 'import("./mods/git-panel/difftext.js").then((m) => console.log(m.selfTest()))'
 
 // One code row in every diff view (diff tab, review): 20 px reads like the editor, and 2,500 lines at 24 px is a lot more scrolling.
-export const CODE_ROW = 20;
+// Code reads like Zed here: 14 px text on a 2.0 line height (28 px rows). The row's own 2 px top and bottom padding
+// sit inside it, so the text line box is 24 px. CW is the width of one mono character at that size.
+export const CODE = { size: 14, row: 28, cw: 8.5 };
+export const CODE_ROW = CODE.row;
+export const CODE_LH = `${CODE.row - 4}px`;
 
 // The changed middle of a removed line `a` and its added counterpart `b`: common prefix and suffix
 // stay plain, the rest gets the strong tint. Returns { a: [start, end), b: [start, end) } or null when the

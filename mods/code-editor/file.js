@@ -110,7 +110,7 @@ export class FileTab {
     if (this.html && this.on) this.preview = false; // remote: no Quick Look snapshot
     const ind = indentOf(text); this.indent = ind;
     const lang = text.length > 4 * BIG ? "text" : this.lang; // highlighting a huge file costs more than it helps
-    const o = { language: lang, value: text, readonly: this.readonly, font_family: settings().font_family, tab_size: ind.size, hard_tabs: ind.tabs };
+    const o = { language: lang, value: text, readonly: this.readonly, font_family: settings().font_family, font_size: 14, tab_size: ind.size, hard_tabs: ind.tabs };
     if (settings().dark === false) {
       // palette roles are already vivid against the surface; blue has no role, so it goes through vivid() too
       const t = palette(theme());
@@ -644,7 +644,7 @@ export class FileTab {
         .child(v_flex().w_full().items_center().child(v_flex().w_full().px(32).py(24).max_w(880).text_size(14).line_height(1.6)
           .child(TextView.markdown(`md-${this.path}`, this.state.value()).selectable(true))));
     } else {
-      body = Editor.new(this.state).id(`ed-${this.path}`).flex_1().min_h(0);
+      body = Editor.new(this.state).id(`ed-${this.path}`).flex_1().min_h(0).line_height("28px"); // Zed-like: 14 px text on a 2.0 line height
     }
 
     const f = this.find, mono = settings().font_family;

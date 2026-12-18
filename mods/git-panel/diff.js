@@ -3,7 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, panes, spaces, shared, setShared, run, theme, settings, window, notify, appHome, writeTextFile, readTextFile } from "herdr";
 import { palette, ui, GT, TYPE, ICO, RADIUS, ROW as UROW, unix } from "./ui.js";
 import { partialPatch, parseConflicts, resolveConflict } from "./patch.js";
-import { parseDiff, hunkLabel, CODE_ROW } from "./difftext.js";
+import { parseDiff, hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
 import { fileIcon } from "./lib.js";
 
 export { parseDiff };
@@ -15,7 +15,7 @@ export { parseDiff };
 
 const REG = "git-panel.diffs";
 // G: a line-number gutter (its first BAR px are the change bar); SIGN: the unified +/− column; TOOLBAR: a big tab's top bar
-const G = 48, CW = 7.3, ROW = CODE_ROW, CAP = 2500, BAR = 3, SIGN = 14, TOOLBAR = 40;
+const G = 56, CW = CODE.cw, ROW = CODE_ROW, CAP = 2500, BAR = 3, SIGN = 14, TOOLBAR = 40;
 const baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
 const msgOf = (r) => (r.stderr || r.stdout || `git exited ${r.code}`).trim().split("\n").slice(-3).join("\n");
 
@@ -256,7 +256,7 @@ export class DiffTab {
     if (rest > 3) { ctx(at, at + 3); gap(rest - 3); } else ctx(at, cp.lines.length);
     return v_flex().flex_1().min_h(0).child(top)
       .child(div().id("conflict-scroll").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(div().id("conflict-x").overflow_x_scroll().child(v_flex().w(G + colW).font_family(mono).text_size(TYPE.mono).children(out))));
+        .child(div().id("conflict-x").overflow_x_scroll().child(v_flex().w(G + colW).font_family(mono).text_size(CODE.size).line_height(CODE_LH).children(out))));
   }
 
   async close() {
@@ -390,7 +390,7 @@ export class DiffTab {
     return root.child(header).map(noteBar)
       .child(div().id("diff-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .child(div().id("diff-x").overflow_x_scroll()
-          .child(v_flex().w(total).font_family(mono).text_size(TYPE.mono).text_color(t.foreground).when(n > 0, (el) => el.pb(72)).children(out)))
+          .child(v_flex().w(total).font_family(mono).text_size(CODE.size).line_height(CODE_LH).text_color(t.foreground).when(n > 0, (el) => el.pb(72)).children(out)))
         .when(more, (el) => el.child(h_flex().p(10).child(u.button("more", `Show more (${pd.rows.length - this.limit} rows left)`, (cx) => { this.limit += CAP; cx.notify(); }, { variant: "ghost", size: "sm" })))))
       .when(!!pill, (el) => el.child(pill));
   }

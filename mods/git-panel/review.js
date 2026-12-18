@@ -2,7 +2,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, shared, setShared, agents, panes, spaces, notify, run, theme, settings, appHome, writeTextFile, window } from "herdr";
 import { parseDiff, openInEditor, codeLook } from "./diff.js";
-import { hunkLabel, CODE_ROW } from "./difftext.js";
+import { hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
 import { ICON, baseName, fileIcon } from "./lib.js";
 import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, unix } from "./ui.js";
 
@@ -264,9 +264,9 @@ export class ReviewTab {
       for (const [sign, y] of lines) {
         shown++;
         const add = sign === "+", del = sign === "-", c = add ? look.add : del ? look.del : t.background;
-        out.push(h_flex().flex_none().min_h(CODE_ROW).items_stretch().bg(c).font_family(mono).text_size(TYPE.mono)
+        out.push(h_flex().flex_none().min_h(CODE_ROW).items_stretch().bg(c).font_family(mono).text_size(CODE.size).line_height(CODE_LH)
           .child(div().w(3).flex_none().when(add || del, (el) => el.bg(add ? t.success : t.danger)))
-          .child(div().flex_none().w(45).pt(2).pr(8).text_right().bg(add ? look.addGut : del ? look.delGut : t.background).border_r(1).border_color(u.line).text_color(look.num).child(String(y.n)))
+          .child(div().flex_none().w(56).pt(2).pr(8).text_right().bg(add ? look.addGut : del ? look.delGut : t.background).border_r(1).border_color(u.line).text_color(look.num).child(String(y.n)))
           .child(div().flex_none().w(14).pt(2).text_center().text_color(add ? t.success : del ? t.danger : t.dim).child(add ? "+" : del ? "−" : ""))
           .child(div().flex_1().min_w(0).py(2).pr(GT).whitespace_normal().text_color(sign === " " ? t.muted : t.foreground).child(text(y, add ? look.addWord : look.delWord))));
       }
