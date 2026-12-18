@@ -1,0 +1,14 @@
+{
+  "name": "code-editor",
+  "version": "0.1.0",
+  "title": "Explorer",
+  "description": "File explorer with a tabbed code editor, previews, and Cmd-click on any path",
+  "place": "none",
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "."
+    }
+  ],
+  "focusable": true
+}

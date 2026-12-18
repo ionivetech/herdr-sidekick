@@ -1,0 +1,1 @@
+{ "name": "git-panel", "version": "0.1.0", "title": "Git", "description": "Status, stage, commit, push/pull, graph and stash", "place": "none", "focusable": true }

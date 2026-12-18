@@ -1,0 +1,118 @@
+{
+  "place": "none",
+  "title": "Tabs",
+  "cloned_from": {
+    "name": "tabs",
+    "version": "0.1.14"
+  },
+  "palette": [
+    {
+      "group": "Panels",
+      "title": "Open Git panel",
+      "command": "tabs-graph.panel-graph-open",
+      "words": "git graph changes"
+    },
+    {
+      "group": "Panels",
+      "title": "Open Explorer",
+      "command": "tabs-graph.panel-editor-open",
+      "words": "files explorer editor tree"
+    },
+    {
+      "group": "Panels",
+      "title": "Open Dev panel",
+      "command": "tabs-graph.panel-dev-open",
+      "words": "dev tasks scripts run"
+    },
+    {
+      "group": "Panels",
+      "title": "Open Notes",
+      "command": "tabs-graph.panel-notes-open",
+      "words": "notes checklist todo"
+    },
+    {
+      "group": "Panels",
+      "title": "Open API panel",
+      "command": "tabs-graph.panel-api-open",
+      "words": "api openapi swagger oas endpoints docs"
+    },
+    {
+      "group": "Panels",
+      "title": "Toggle right panel",
+      "command": "layout.toggle",
+      "args": {
+        "id": "panel"
+      },
+      "words": "side panel hide show"
+    },
+    {
+      "group": "Files",
+      "title": "Go to file",
+      "command": "mod.open",
+      "args": {
+        "name": "quick-open"
+      },
+      "words": "open quick file"
+    },
+    {
+      "group": "Files",
+      "title": "Find in project",
+      "command": "tabs-graph.find",
+      "words": "search grep text"
+    },
+    {
+      "group": "Git",
+      "title": "Git: stage all",
+      "command": "tabs-graph.git-stage-all",
+      "words": "add stage"
+    },
+    {
+      "group": "Git",
+      "title": "Git: commit…",
+      "command": "tabs-graph.git-commit",
+      "words": "commit"
+    },
+    {
+      "group": "Git",
+      "title": "Git: pull",
+      "command": "tabs-graph.git-pull",
+      "words": "pull update"
+    },
+    {
+      "group": "Git",
+      "title": "Git: push",
+      "command": "tabs-graph.git-push",
+      "words": "push upload"
+    },
+    {
+      "group": "Git",
+      "title": "Git: fetch",
+      "command": "tabs-graph.git-fetch",
+      "words": "fetch remote"
+    },
+    {
+      "group": "Git",
+      "title": "Git: switch branch…",
+      "command": "tabs-graph.git-branch",
+      "words": "branch checkout switch"
+    },
+    {
+      "group": "Git",
+      "title": "Git: compare with branch…",
+      "command": "tabs-graph.git-compare",
+      "words": "compare diff branch main pull request pr review"
+    },
+    {
+      "group": "Dev",
+      "title": "Dev: run task…",
+      "command": "tabs-graph.dev-task",
+      "words": "run task script npm make"
+    },
+    {
+      "group": "Notes",
+      "title": "Notes: add…",
+      "command": "tabs-graph.notes-add",
+      "words": "note todo add"
+    }
+  ]
+}

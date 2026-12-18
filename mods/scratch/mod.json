@@ -1,0 +1,9 @@
+{
+  "name": "scratch",
+  "version": "0.1.0",
+  "title": "Scratch notes",
+  "description": "Find or create a scratch note in one box (Cmd+Shift+O). Notes save themselves outside any project.",
+  "place": "none",
+  "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 640, "height": 0.6 },
+  "palette": [{ "title": "Scratch notes: find or create", "command": "mod.open", "args": { "name": "scratch" }, "words": "notes scratch pad memo" }]
+}

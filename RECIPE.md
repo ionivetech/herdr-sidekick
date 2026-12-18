@@ -1,0 +1,138 @@
+# Workbench
+
+A coding workbench around Herdr's terminals and agents. The window has three parts:
+- a sidebar with spaces and agents on the left;
+- the terminal tab area in the middle, with a top bar (space switcher button, tabs, tools and a Git · Explorer · Dev · Notes · API switch);
+- a right panel, 420 px wide and rounded, that holds one of five tools at a time, with a full-width 28 px status bar along the bottom showing Claude/Codex usage.
+
+Every tool can also open as a big main-area tab (diff, compare, commit, history, review, file, search, problems, API).
+
+![Workbench](preview.png)
+
+## What you see
+
+- **Sidebar**, 268 px, `chrome` background, from top to bottom:
+  - Herdr's brand row (46 px, window drag);
+  - the shipped `spaces` and `agents` lists, sharing the height equally;
+  - the shipped footer (69 px, Settings / Add machine).
+- **Top bar**, 42 px, the `tabs-graph` mod. Every control in it is 28 px high with a 6 px radius. From left to right:
+  - **Space button**: a coloured initial avatar (same colours as the sidebar), the space name, its branch in dim text and a chevron. It opens the space switcher.
+  - **Tabs**: the active tab is raised with a faint shadow. Close (20 px) shows on the active tab and on hover.
+  - On the right: `+`, search (quick open), scratch notes, then the **panel switch**. These are labelled segments (Git, Explorer, Dev, Notes, API); the open one sits on an accent-tinted pill that slides between segments in 160 ms. Dev carries error/warning glyph counts.
+- **Main area**: Herdr's tab pane with 8 px padding and gap.
+- **Right panel**, a `stack` of five mod blocks with 10 px clipped corners. Every panel has:
+  - a 50 px header: title, a dim subtitle, actions on the right, and ⤢ "Open in a tab";
+  - a segmented tab row where the active segment is an accent-tinted pill;
+  - rows 28 px high, with an inset rounded selection that turns accent-tinted while the list has the keyboard.
+- **Status bar**, 28 px, `chrome`, spanning the whole window: Herdr's `workspace-status` on the left and `ai-usage` (300 px) on the right. The usage chip shows a 14 px ring, the tool name, the percentage and a reset countdown; it turns yellow at 70 % or when ahead of pace, and red at 90 %.
+- **Type and colour:**
+  - Text sizes are 11 (meta), 12.5 (body), 12 (mono), 13 (panel title) and 15 (tab title).
+  - Colours are the theme's roles. The ANSI state colours (green, yellow, red, cyan, magenta) are re-saturated to at least 0.72 saturation and lightened or darkened until they reach 4.5:1 against the surface.
+  - One hairline colour. Shadows only on floating things: menus, popovers, the find bar and hover cards.
+
+## How it behaves
+
+- **Panel switch and keys:**
+  - Clicking a segment opens that panel; clicking the open one hides the panel.
+  - ⌘⇧G/E/R/N/A (Alt+Shift+G/E/R/N/A on Windows and Linux) toggle Git/Explorer/Dev/Notes/API and put the keyboard on that panel's list (`shared("panel.focus")`).
+  - Key hints in the panels come from `keys()`, formatted per platform (`keyLabel`/`keyOf` in `ui.js`): ⇧⌘P on macOS, Ctrl+Shift+P elsewhere. Off macOS the mods treat Ctrl as ⌘ (Ctrl+S saves, Ctrl+F finds).
+  - The palette entries "Open … panel" only open.
+  - The open panel is remembered per space.
+  - ⤢ "Open in a tab" opens the big tab and hides the panel, so the tab gets the full width.
+- **Lists:** ↑↓, Home/End, ↵ opens, Esc leaves.
+- **Destructive actions:** one click arms a red "Confirm …" button; the second click acts. Quick-to-redo deletes act at once and show an 8 s Undo bar.
+- **Space switcher (⌘E)**, a 640 px popup:
+  - Pinned, open spaces, and recent repos (30 at most, missing folders hidden). Type to filter, or paste a path to open it.
+  - Pin and × show on the selected row.
+  - Header 52 px; key-cap hints in the footer.
+- **Git:**
+  - **Changes** shows staged and unstaged files with +/− buttons. Space stages; Discard asks twice.
+  - The commit box is pinned at the bottom and grows to 120 px. Commit & push has its own button.
+  - Stashed (folded) sits below the list.
+  - **History** is a lane graph. Ref pills carry branch/tag icons; HEAD has a ring.
+  - **Diff tabs:**
+    - Each changed line has a 3 px colour bar, and changed words are highlighted.
+    - Hunk bands read "Lines a–b · function".
+    - Split and unified views are a segmented pill.
+    - Picking lines shows a floating "N lines picked · Stage · Discard · Esc" pill.
+  - **Compare** lists files that differ from any branch (remembered per repo) and marks hard and possible conflicts.
+  - **Review agent changes** compares against a baseline snapshot taken when an agent starts working.
+- **Explorer:**
+  - Lazy tree with faint indent guides; the selected folder's guides are stronger.
+  - Status colour plus letter per file; a dot marks unsaved edits.
+  - ⇧F10 or ⌘. opens row actions.
+  - File tabs have a segmented breadcrumb, a floating find card at the top right, an outline with kind icons, blame, a history split and a conflict resolver.
+- **Dev:**
+  - Tasks with a folded Environment section; a running task has a pulsing green dot.
+  - Ports in monospace accent; Stop asks first.
+  - Problems with a severity filter; they open as a big tab.
+- **API:**
+  - Endpoints with 44 px tinted method pills (GET info, POST success, PUT/PATCH warning, DELETE danger, shown as "DEL").
+  - The tab shows parameters, the body, example cards with Copy and JSON colours, and response-code pills; three columns above 1100 px.
+- **Notes:**
+  - A per-space checklist where done items are struck through.
+  - Scratch is a folded section, at most 3 rows tall.
+  - Notes go to the running agent, or to a new Claude/Codex tab.
+- **AI usage:** the hover card shows per-window bars with a 1×8 px pace tick at elapsed %, a status line (Ahead of pace / On pace / Plenty left, plus the reset time) and a 24 h sparkline (96 × 15-min buckets in localStorage).
+
+## Built from
+
+- **Layout** `layouts/workbench.json`, cloned from `main`. Tree:
+  - `root` (column, canvas; `titlebar: none`; traffic lights [12, 16]; `link_handlers: ["code-editor"]`)
+    - `window-body` (row, 1 px border divider)
+      - `sidebar` (column 268 px, min 44, max 480, chrome)
+        - `brand`: workspace-chrome, 46 px
+        - `sidebar-lists`: `spaces` and `agents`, weight 1 each, min 90
+        - `sidebar-footer`: workspace-chrome `{footer: true}`, 69 px
+      - `work` (column)
+        - `tabs`: tabs-graph, 42 px
+        - `work-body` (row, padding 8, gap 8)
+          - `main`: tab pane, radius 10, border 1, accent focus
+          - `panel` (column 420, min 280, max 900, hidden, `corners` 10 with outside `canvas`)
+            - `panel-body` (stack): `graph` git-panel, `editor` code-editor, `dev` devtools, `notes` notes, `api` api-docs
+    - `status-row` (row 28, chrome)
+      - `status`: workspace-status, weight 1
+      - `ai-usage`: ai-usage, 300 px
+- **Mods:**
+  - In the layout: tabs-graph, git-panel, code-editor, devtools, notes, api-docs, ai-usage.
+  - Overlays: `projects` (space switcher), `quick-open`, `scratch`.
+  - `pane-header`: a copy of Herdr's `pane` header mod, set as the main tab pane's header. A mod pane shows its tab's name instead of the mod ID.
+  - `devicons` (file icons).
+  - Shipped mods used: workspace-chrome, spaces, agents, workspace-status.
+- **Shared design system:** `mods/git-panel/ui.js`, with an identical copy in each mod. It provides palette/vivid, tokens, and the button, tabs, section, state, confirm, undoBar, split, sel and float helpers.
+- **Herdr API used:**
+  - `spaces`, `panes`, `shared`/`setShared`, `layout`, `run`: `tab.new`, `space.new`/`select`/`close`, `layout.show`/`hide`, `mod.open`, `overlay.close`.
+  - `openOverlay`, `exec`, `readTextFile`/`writeTextFile`, `watchFolder`, `localStorage`, `nextCommand`, `theme`.
+- **Programs run:** `git`; optionally `rg`, `hc send` (Notes → agent), the project's checker (`npx --no-install tsc`, `eslint`, `go vet`, `golangci-lint`, `ruff`), `lsof`/`kill` (ports; `netstat`/`tasklist`/`taskkill` on Windows without WSL), and macOS `textutil`/`qlmanage` (previews, macOS only).
+- **Shell scripts:** every script is POSIX sh, run through `shx()`/`unix()` in `ui.js`: `sh` on macOS and Linux; on Windows the WSL distro's `sh` when Herdr uses WSL, else Git for Windows' `sh.exe` (found from `where git`, once per mod). Tasks on native Windows open in `cmd.exe /k`.
+- **Files read outside the mods:**
+  - `~/.claude/herdr-usage.json`, written by the statusline snippet in `extras/`.
+  - `~/.codex/sessions/**/rollout-*.jsonl`.
+  - `~/.local/share/herdr-notes/` (recent folders, pins, scratch notes).
+- **No network calls by the mods.** Git fetch, pull and push happen only on click.
+- **Keys:** `keys.json` (macOS) binds:
+  - ⌘E projects, ⌘O quick-open, ⌘⇧O scratch, ⌘⇧F find;
+  - ⌘⇧G/E/R/N/A → `tabs-graph.panel-*`;
+  - ⌥⌘B `layout.toggle:panel`;
+  - ⌘1–9 spaces, ⌃1–9 tabs.
+- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
+
+## Watch out
+
+- Write `mod.json` (with `"place": "none"` for non-layout mods) before `main.js`. Otherwise Herdr pins the mod into the layout as a block. `install.sh` copies each mod to `<name>.installing` and renames it; `install.ps1` does the same job on Windows.
+- Rows inside `v_virtual_list` can't have their own handlers. Clicks go through `on_item_click`, and row actions are resolved from the press position (Changes) or shown only on the selected row.
+- `.transition` animates only `opacity`, `width`, `height`, `left` and `top`. There are no colour or transform animations.
+- `corners` on the panel clip only when the panel has no border or shadow of its own.
+- The socket path must stay under 103 bytes on macOS if you run a second instance with a long `XDG_RUNTIME_DIR` (set a short `HC_SESSION`).
+- Claude's usage only updates while Claude Code's statusline runs. The sparkline skips readings older than 20 minutes.
+- Panels poll only while visible and while Herdr is in front. Git uses one `git status` per 4 s.
+
+## Done when
+
+- `node extras/self-check.mjs` prints `self-check ok`. It covers syntax, status/diff parsers, YAML/OpenAPI, word-diff pairing, and 4.5:1 colour contrast.
+- `herdr-app check mods/<each>` passes, and `herdr-app status` shows `"errors": []` with the layout active.
+- ⌘⇧G opens Git with the keyboard on Changes. Space stages the selected file, and the commit box is at the bottom.
+- In a diff tab, an edited line shows the changed words highlighted, and picking two lines shows the floating Stage pill.
+- Compare against a branch that edits the same lines marks that file with a red warning.
+- ⌘⇧A on a repo with `openapi.yaml` lists its endpoints with equal-width method pills. ⤢ opens the three-column tab on a wide window.
+- The status bar is one continuous line across the window. The AI chip shows ring, percentage and countdown, and its hover card shows the pace tick.

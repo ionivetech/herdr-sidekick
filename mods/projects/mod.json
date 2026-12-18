@@ -1,0 +1,24 @@
+{
+  "name": "projects",
+  "version": "0.1.0",
+  "title": "Spaces",
+  "description": "Switch space: the open spaces and recent folders. One click opens a new space there.",
+  "place": "none",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "offset": 40,
+    "width": 640,
+    "height": 0.6
+  },
+  "palette": [
+    {
+      "title": "Switch space\u2026",
+      "command": "mod.open",
+      "args": {
+        "name": "projects"
+      },
+      "words": "space switch folder recent project open"
+    }
+  ]
+}

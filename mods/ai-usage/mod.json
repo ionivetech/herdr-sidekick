@@ -1,0 +1,1 @@
+{ "name": "ai-usage", "version": "0.1.0", "title": "AI usage", "description": "Remaining Claude and Codex usage limits in the status bar", "place": "none" }

@@ -1,0 +1,1 @@
+{ "name": "notes", "version": "0.1.0", "title": "Notes", "description": "A checklist per space, with a button to hand an item to the agent", "place": "none", "focusable": true }

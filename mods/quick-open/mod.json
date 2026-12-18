@@ -1,0 +1,1 @@
+{ "name": "quick-open", "version": "0.1.0", "title": "Quick open", "description": "Find a file by name, or text inside files, in the folder you are working in", "place": "none", "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 640, "height": 0.6 } }

@@ -1,0 +1,8 @@
+{
+  "name": "api-docs",
+  "version": "0.1.0",
+  "title": "API",
+  "description": "Read OpenAPI / Swagger files (oas.yaml, openapi.json…): endpoints, parameters, bodies, responses and schemas",
+  "place": "none",
+  "focusable": true
+}

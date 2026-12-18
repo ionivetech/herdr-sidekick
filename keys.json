@@ -1,0 +1,33 @@
+{
+  "global": {
+    "cmd-o": "mod.open:quick-open",
+    "cmd-shift-o": "mod.open:scratch",
+    "cmd-e": "mod.open:projects",
+    "cmd-shift-g": "tabs-graph.panel-graph",
+    "cmd-shift-e": "tabs-graph.panel-editor",
+    "cmd-shift-r": "tabs-graph.panel-dev",
+    "cmd-shift-n": "tabs-graph.panel-notes",
+    "cmd-shift-a": "tabs-graph.panel-api",
+    "cmd-shift-f": "tabs-graph.find",
+    "cmd-alt-b": "layout.toggle:panel",
+    "cmd-1": "space.select:1",
+    "cmd-2": "space.select:2",
+    "cmd-3": "space.select:3",
+    "cmd-4": "space.select:4",
+    "cmd-5": "space.select:5",
+    "cmd-6": "space.select:6",
+    "cmd-7": "space.select:7",
+    "cmd-8": "space.select:8",
+    "cmd-9": "space.select:9",
+    "ctrl-1": "tab.select:1",
+    "ctrl-2": "tab.select:2",
+    "ctrl-3": "tab.select:3",
+    "ctrl-4": "tab.select:4",
+    "ctrl-5": "tab.select:5",
+    "ctrl-6": "tab.select:6",
+    "ctrl-7": "tab.select:7",
+    "ctrl-8": "tab.select:8",
+    "ctrl-9": "tab.select:9",
+    "cmd-shift-p": "app.palette"
+  }
+}
