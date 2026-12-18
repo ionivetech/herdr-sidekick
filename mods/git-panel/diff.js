@@ -4,7 +4,7 @@ import { exec, panes, spaces, shared, setShared, run, theme, settings, window, n
 import { palette, ui, GT, TYPE, ICO, RADIUS, ROW as UROW, unix } from "./ui.js";
 import { partialPatch, parseConflicts, resolveConflict } from "./patch.js";
 import { parseDiff, hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
-import { langOf, codeColors, pieces } from "./syntax.js";
+import { langOf, codeColors, pieces, spanOf, BUDGET } from "./syntax.js";
 import { fileIcon } from "./lib.js";
 
 export { parseDiff };
@@ -16,7 +16,7 @@ export { parseDiff };
 
 const REG = "git-panel.diffs";
 // G: a line-number gutter (its first BAR px are the change bar); SIGN: the unified +/− column; TOOLBAR: a big tab's top bar
-const G = 56, CW = CODE.cw, ROW = CODE_ROW, CAP = 2500, BAR = 3, SIGN = 14, TOOLBAR = 40;
+const G = 56, CW = CODE.cw, ROW = CODE_ROW, CAP = 600, BAR = 3, SIGN = 14, TOOLBAR = 40;
 const baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
 const msgOf = (r) => (r.stderr || r.stdout || `git exited ${r.code}`).trim().split("\n").slice(-3).join("\n");
 
@@ -338,11 +338,14 @@ export class DiffTab {
     // the changed middle of a paired line gets the strong tint; wrapping, only when the line fits one row (split boxes do not wrap as one text)
     // Syntax colours too, when the line fits one row (a wrapped long line stays plain, as before).
     const cc = codeColors(t);
+    let budget = BUDGET;
     const textOf = (y, word) => {
       const raw = y?.s ?? "";
       const fits = !(this.wrap && tab(raw).length * CW > colW - 12), w = y?.w && word && fits ? y.w : null;
-      if (this.lang && raw && fits && raw.length <= 400)
-        return h_flex().flex_none().children(pieces(this.lang, raw.replace(/\r$/, ""), w, cc).map((p) => div().flex_none().when(!!p.color, (el) => el.text_color(p.color)).when(p.hot, (el) => el.bg(word).rounded(2)).child(tab(p.text))));
+      if (this.lang && raw && fits && raw.length <= 400 && budget > 0) {
+        const ps = pieces(this.lang, raw.replace(/\r$/, ""), w, cc); budget -= ps.length;
+        return h_flex().flex_none().children(ps.map((p) => spanOf(div, p, word, tab(p.text))));
+      }
       if (!w) return fold(tab(raw), this.wrap);
       const [a, b] = w;
       return h_flex().flex_none().children([raw.slice(0, a), raw.slice(a, b), raw.slice(b)].map((x, i) => div().flex_none().when(i === 1, (el) => el.bg(word).rounded(2)).child(tab(x))));

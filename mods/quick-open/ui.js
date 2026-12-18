@@ -107,6 +107,13 @@ export function vivid(c, dark, bg = dark ? "#1e1e1e" : "#ffffff") {
   while (contrast(out, bg) < 4.5 && l > 0.15 && l < 0.85) { l += dark ? 0.02 : -0.02; out = hex(h, Math.max(s, 0.72), l); }
   return out;
 }
+// Code colours, one set for the file editor and every diff. Dark: One Dark Pro (VS Code): purple keywords, green strings,
+// blue functions, yellow types, orange numbers, cyan operators, red variables and keys. Light: the palette's roles.
+export function codeColors(t) {
+  if (settings().dark !== false) return { kw: "#c678dd", str: "#98c379", com: "#7f848e", fn: "#61afef", type: "#e5c07b", num: "#d19a66", op: "#56b6c2", var: "#e06c75", prop: "#e06c75", punct: "#abb2bf" };
+  return { kw: t.ai, str: t.success, com: t.dim, fn: vivid(t.ansi4, false, t.background), type: t.warning, num: t.warning, op: null, var: null, prop: t.danger, punct: null };
+}
+
 export function palette(t) {
   const bg = /^#[0-9a-f]{6}/i.test(t.surface ?? "") ? t.surface.slice(0, 7) : /^#[0-9a-f]{6}/i.test(t.background ?? "") ? t.background.slice(0, 7) : null;
   const dark = bg ? lum(bg) < 0.3 : true, v = (c) => vivid(c, dark, bg ?? undefined);

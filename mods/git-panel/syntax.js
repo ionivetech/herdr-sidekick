@@ -1,5 +1,4 @@
-import { settings } from "herdr";
-import { mix, vivid } from "./ui.js";
+export { codeColors } from "./ui.js"; // the same colours as the file editor
 
 // A light, one-line-at-a-time highlighter so a diff reads like an editor: keywords, strings, comments,
 // numbers, calls, types, and keys in YAML/JSON. It is not a parser.
@@ -7,12 +6,16 @@ import { mix, vivid } from "./ui.js";
 // line is not coloured; upgrade by feeding it the whole file when that starts to matter.
 
 const words = (s) => new Set(s.split(/\s+/).filter(Boolean));
-const LIT = words("true false nil null None True False undefined NaN iota self this");
+const LIT = words("true false nil null None True False undefined NaN iota");
+// built-in type names: yellow, as One Dark Pro does
+const BT = words("string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64 complex128 bool byte rune error any number boolean void never unknown object bigint symbol str float list dict set tuple bytes i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 char String Vec Option Result Self long short double");
+const TYPEKW = words("type class interface struct enum trait impl new extends implements as is");
+const NOVAR = words("sh bash zsh sql"); // shell and SQL: plain words, not red variables
 const KW = {
-  go: words("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"),
-  js: words("as async await break case catch class const continue debugger default delete do else enum export extends finally for from function if implements import in instanceof interface let new of package private protected public readonly return static super switch throw try type typeof var void while with yield declare namespace abstract keyof"),
-  py: words("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case"),
-  rs: words("as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return static struct super trait type unsafe use where while"),
+  go: words("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64 complex128 bool byte rune error any"),
+  js: words("as async await break case catch class const continue debugger default delete do else enum export extends finally for from function if implements import in instanceof interface let new of package private protected public readonly return static super switch throw try type typeof var void while with yield declare namespace abstract keyof string number boolean any void never unknown object bigint symbol"),
+  py: words("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case int str float bool list dict set tuple bytes"),
+  rs: words("as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return static struct super trait type unsafe use where while i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Result Self"),
   c: words("auto break case catch char class const continue default delete do double else enum explicit extern final float for friend goto if implements import inline int interface long namespace new override package private protected public return short signed sizeof static struct super switch template this throw throws try typedef union unsigned using var virtual void volatile while fun val object when is in null abstract"),
   sh: words("if then else elif fi for while until do done case esac in function select return exit export local readonly set unset source alias"),
   rb: words("alias and begin break case class def defined do else elsif end ensure for if in module next not or redo rescue retry return self super then undef unless until when while yield"),
@@ -35,6 +38,8 @@ export function langOf(path) {
   return LANG[ext] ? ext : NAMED[name] ?? null;
 }
 
+const DEF = new Set(["func", "function", "def", "fn", "fun"]);
+const OP = /^(?::=|[!=<>]=|&&|\|\||<-|->|=>|\+\+|--|[+\-*\/%&|^~!<>=])/;
 const NUM = /^(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
 const WORD = /^[A-Za-z_$][\w$]*/;
 const cache = new Map();
@@ -46,7 +51,7 @@ export function tokens(lang, line) {
   const key = `${lang}\0${line}`, hit = cache.get(key);
   if (hit) return hit;
   const [kw, com, quotes, kind] = spec, out = [];
-  let plain = "", i = 0;
+  let plain = "", i = 0, prevKw = "", recv = /^\s*func\s*\(/.test(line);
   const flush = () => { if (plain) { out.push([plain, null]); plain = ""; } };
   const push = (text, role) => { flush(); out.push([text, role]); };
   let rest = line;
@@ -57,6 +62,7 @@ export function tokens(lang, line) {
   }
   while (i < line.length) {
     const c = line[i];
+    if (!/[\sA-Za-z_$]/.test(c)) prevKw = "";
     if (com && line.startsWith(com, i) && (com !== "#" || i === 0 || /\s/.test(line[i - 1]))) { push(line.slice(i), "com"); i = line.length; break; }
     if (spec[1] !== "" && (kw === KW.go || kw === KW.js || kw === KW.c || kw === KW.rs) && line.startsWith("/*", i)) {
       const e = line.indexOf("*/", i + 2), end = e < 0 ? line.length : e + 2; push(line.slice(i, end), "com"); i = end; continue;
@@ -72,29 +78,29 @@ export function tokens(lang, line) {
     if (/[A-Za-z_$]/.test(c)) {
       const w = WORD.exec(line.slice(i))[0], after = line.slice(i + w.length), prev = i > 0 ? line[i - 1] : "";
       let role = null;
+      const config = kind === "yaml" || kind === "json" || kind === "css", call = /^\s*\(/.test(after);
+      const before = line.slice(0, i).trimEnd().slice(-1);
       if (LIT.has(w)) role = "num";
+      else if (config) role = null; // YAML / JSON / CSS: only strings, numbers and keys are coloured
+      else if (BT.has(w) && prev !== ".") role = "type";
       else if (kw.has(w) && prev !== ".") role = "kw";
-      else if (/^\s*\(/.test(after)) role = "fn";
-      else if (/^[A-Z][A-Z0-9_]{2,}$/.test(w)) role = "num";
-      else if (/^[A-Z]/.test(w)) role = "type";
+      else if (DEF.has(prevKw)) role = "fn";
+      else if (recv === "done" && call) { role = "fn"; recv = false; } // func (r *T) Name(
+      else if (call) role = "fn";
+      else if (/^[A-Z]/.test(w) && prev !== "." && (TYPEKW.has(prevKw) || "*&]:".includes(before) && before !== "" || /^\{/.test(after))) role = "type";
+      else if (!NOVAR.has(lang)) role = "var";
+      prevKw = role === "kw" ? w : "";
       if (role) push(w, role); else plain += w;
       i += w.length; continue;
     }
+    if (recv === true && c === ")") recv = "done";
+    if (!kind) { const m = OP.exec(line.slice(i)); if (m) { push(m[0], "op"); i += m[0].length; continue; } }
     plain += c; i++;
   }
   flush();
   if (cache.size > 4000) cache.clear();
   cache.set(key, out);
   return out;
-}
-
-// Colours for the roles: halfway between the palette's vivid colours (strong) and the theme's own ANSI colours
-// (pale), so a long diff is easy on the eyes. PALE is the share of the theme's own colour: 0 = vivid, 1 = pale.
-const PALE = 0.5;
-export function codeColors(t) {
-  const dark = settings().dark !== false;
-  const c = (vividColor, own) => mix(vividColor, own ?? vividColor, PALE);
-  return { kw: c(t.ai, t.ansi5), str: c(t.success, t.ansi2), com: t.dim, fn: c(vivid(t.ansi4, dark, t.background), t.ansi4), type: c(t.warning, t.ansi3), num: c(t.info, t.ansi6), prop: c(t.danger, t.ansi1) };
 }
 
 // The pieces to draw for one line: syntax tokens cut at the changed-word range [a, b) -> [{ text, color, hot }]
@@ -117,4 +123,14 @@ export function pieces(lang, raw, range, colors) {
     pos = end;
   }
   return out;
+}
+
+// One coloured span. Budgeted: a very large diff would otherwise build tens of thousands of elements in one render and be
+// interrupted, so past BUDGET spans per render the rest of the lines stay plain.
+export const BUDGET = 7000;
+export function spanOf(div, p, wordBg, text) {
+  let d = div().flex_none();
+  if (p.color) d = d.text_color(p.color);
+  if (p.hot) d = d.bg(wordBg).rounded(2);
+  return d.child(text);
 }

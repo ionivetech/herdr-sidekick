@@ -6,7 +6,7 @@ import { jsonRows } from "./json.js";
 import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, loadBlame, blameEntry } from "./history.js";
 import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer } from "./common.js";
 import { symbolsOf } from "./symbols.js";
-import { palette, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
+import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
 const REPLACE_KEY = () => (isMac() ? keyLabel("cmd-alt-f") : keyLabel("ctrl-h")); // Ctrl+Alt is AltGr on Windows
 
 // Read-only previews: office/rich documents as text (macOS textutil), PDFs as a page picture (Quick Look).
@@ -111,11 +111,9 @@ export class FileTab {
     const ind = indentOf(text); this.indent = ind;
     const lang = text.length > 4 * BIG ? "text" : this.lang; // highlighting a huge file costs more than it helps
     const o = { language: lang, value: text, readonly: this.readonly, font_family: settings().font_family, font_size: 14, tab_size: ind.size, hard_tabs: ind.tabs };
-    if (settings().dark === false) {
-      // palette roles are already vivid against the surface; blue has no role, so it goes through vivid() too
-      const t = palette(theme());
-      o.syntax = { keyword: t.ai, string: t.success, comment: t.dim, function: vivid(t.ansi4, false, t.background), type: t.warning, number: t.warning, constant: t.info, boolean: t.warning };
-    }
+    // the same colours as every diff (codeColors); light themes get the palette's roles
+    const cc = codeColors(palette(theme()));
+    o.syntax = Object.fromEntries(Object.entries({ keyword: cc.kw, string: cc.str, comment: cc.com, function: cc.fn, type: cc.type, number: cc.num, constant: cc.num, boolean: cc.num, variable: cc.var, operator: cc.op, punctuation: cc.punct, "string.escape": cc.op }).filter(([, v]) => v));
     this.saved = text; this.lines = (text.match(/\n/g)?.length ?? 0) + 1; this.state = EditorState.new(o); this.state.set_soft_wrap(this.wrap);
     this.scan(text);
     this.state.on("change", (_e, cx) => {
@@ -644,7 +642,8 @@ export class FileTab {
         .child(v_flex().w_full().items_center().child(v_flex().w_full().px(32).py(24).max_w(880).text_size(14).line_height(1.6)
           .child(TextView.markdown(`md-${this.path}`, this.state.value()).selectable(true))));
     } else {
-      body = Editor.new(this.state).id(`ed-${this.path}`).flex_1().min_h(0).line_height("28px"); // Zed-like: 14 px text on a 2.0 line height
+      // Zed-like: 14 px text on a 2.0 line height; the padding keeps the line numbers off the tab's edge
+      body = v_flex().flex_1().min_h(0).pl(12).pt(6).child(Editor.new(this.state).id(`ed-${this.path}`).flex_1().min_h(0).line_height("28px"));
     }
 
     const f = this.find, mono = settings().font_family;
