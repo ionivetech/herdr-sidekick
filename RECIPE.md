@@ -57,7 +57,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - ⤢ "Open in a tab" opens the big tab and hides the panel, so the tab gets the full width.
 - **Lists:** ↑↓, Home/End, ↵ opens, Esc leaves.
 - **Destructive actions:** one click arms a red "Confirm …" button; the second click acts. Quick-to-redo deletes act at once and show an 8 s Undo bar.
-- **Space switcher (⌘E)**, a 640 px popup:
+- **Space switcher (⌘E)**, a 460 × 420 px popup (under its button when clicked; "Open folder…" stays below the list):
   - Pinned, open spaces, and recent repos (30 at most, missing folders hidden). Type to filter, or paste a path to open it.
   - Pin and × show on the selected row.
   - Header 52 px; key-cap hints in the footer.
@@ -74,10 +74,10 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - **Compare** lists files that differ from any branch (remembered per repo) and marks hard and possible conflicts.
   - **Review agent changes** compares against a baseline snapshot taken when an agent starts working.
 - **Explorer:**
-  - Lazy tree with faint indent guides; the selected folder's guides are stronger.
+  - Lazy tree with faint indent guides; the selected folder's guides are stronger. Git-ignored entries are faded.
   - Status colour plus letter per file; a dot marks unsaved edits.
   - ⇧F10 or ⌘. opens row actions.
-  - File tabs have a segmented breadcrumb, a floating find card at the top right, an outline with kind icons, blame, a history split and a conflict resolver.
+  - File tabs have a segmented breadcrumb, a floating find card at the top right (while it has matches, a read-only view marks them all in the code), an outline with kind icons, blame, a history split and a conflict resolver.
 - **Dev:**
   - Tasks with a folded Environment section; a running task has a pulsing green dot.
   - Ports in monospace accent; Stop asks first.
@@ -130,8 +130,9 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - ⌘E projects, ⌘O quick-open, ⌘⇧O scratch, ⌘⇧F find;
   - ⌘⇧G/E/R/N/A → `tabs-graph.panel-*`;
   - ⌥⌘B `layout.toggle:panel`;
-  - ⌘1–9 spaces, ⌃1–9 tabs.
-- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
+  - ⌘1–9 spaces, ⌃1–9 tabs;
+  - under `mod:code-editor` only: ⌘F and ⌘G → `code-editor.find-in-file` (the editor would otherwise swallow ⌘F).
+- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs, plus Ctrl+F and Ctrl+G for find under `mod:code-editor`. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
 
 ## Watch out
 

@@ -794,7 +794,7 @@ export class FileTab {
   moreItems() {
     const toSource = () => { if (this.preview && !this.sep) this.preview = false; };
     return [
-        { id: "find", label: "Find in file", icon: "search", hint: keyLabel("cmd-f"), disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
+        { id: "find", label: "Find in file", icon: "search", hint: `${keyLabel("cmd-f")} · ${keyLabel("cmd-g")}`, disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
         { id: "replace", label: "Replace in file", icon: "replace", hint: REPLACE_KEY(), disabled: !this.state || this.readonly, onClick: (cx) => { toSource(); this.openFind(cx, true); } },
         { sep: true },
         { id: "hist", label: "History", icon: "history", on: !!this.histOn, disabled: !this.state || this.auto || this.doc, tip: "Earlier versions: git commits and your own saves", onClick: (cx) => this.toggleHist(cx) },

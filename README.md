@@ -96,8 +96,9 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![A TypeScript file open in a tab beside the Explorer tree](docs/screenshots/07-explorer-editor.png)
 
-- **In a file:** find and replace (<kbd>⌘</kbd><kbd>F</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd>), outline, blame, file history and a merge-conflict resolver.
+- **In a file:** find and replace (<kbd>⌘</kbd><kbd>F</kbd> or <kbd>⌘</kbd><kbd>G</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd>) with every match marked in the code, outline, blame, file history and a merge-conflict resolver.
 - **Previews:** Markdown, CSV, JSON and HTML.
+- **Ignored files** are faded in the tree.
 - **Files:** create, rename and move; delete goes to the Trash.
 
 **Find in project.** <kbd>⌘</kbd><kbd>⇧</kbd><kbd>F</kbd> groups matches by file, and replaces across files after a confirmation.
@@ -181,8 +182,11 @@ Both scripts copy `mods/` and `layouts/` into your Herdr folder (`~/.config/herd
 | ↑↓ Home End · ↵ · Esc | same | In any panel list: move, open, leave |
 | Space | same | Git Changes: stage or unstage the selected file |
 | ⇧F10 or ⌘. | Shift+F10 or Ctrl+. | Explorer: actions for the selected row |
-| ⌘S · ⌘F / ⌥⌘F | Ctrl+S · Ctrl+F / Ctrl+H | Save · find / replace in the open file |
+| ⌘S | Ctrl+S | Save the open file |
+| ⌘F or ⌘G / ⌥⌘F | Ctrl+F or Ctrl+G / Ctrl+H | Find / replace in the open file |
 | ⤢ in a panel header | same | Open that view as a big tab |
+
+Find is bound under `mod:code-editor` in `keys.json`, so it applies only while an Explorer or file view has the keyboard: Herdr's own ⌘F (terminal search) is unchanged. While find is open the code is read-only; click a line or press Esc to edit there.
 
 Hints inside the panels read your `keys.json`, so they show your own keys if you change them. The tab picker and command palette stay Herdr's.
 
