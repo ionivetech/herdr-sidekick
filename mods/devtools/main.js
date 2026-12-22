@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, run, theme, window, notify, props, layout, settings, shared, setShared } from "herdr";
+import { spaces, panes, focused, exec, hc, readTextFile, run, theme, window, notify, props, layout, settings, shared, setShared } from "herdr";
 import { tilde, ui, palette, G, GT, TYPE, ROW, ICO, RADIUS, listKeys, shx, unix, shellKind, openExternal, fwd } from "./ui.js";
 import { packageScripts, packageManager, makeTargets, justRecipes, taskfileTasks, jsonScripts, rakeTasks, envPairs, groupEnv, listeners, winListeners, cwds, parseProblems, CHECKERS } from "./parse.js";
 
@@ -274,6 +274,26 @@ export default class Dev extends View {
     });
   }
 
+  async stopTask(key, cx) {
+    const pane = panes().find((p) => p.tab === this.running.get(key) && p.terminal);
+    if (!pane) return;
+    const r = await hc(["keys", pane.terminal, "ctrl+c"]).catch((e) => ({ code: 1, stderr: String(e) }));
+    if (r.code !== 0) { this.error = `Could not stop it: ${(r.stderr || "").trim()}`; cx.notify(); }
+  }
+  restartTask(group, item, cx) {
+    const id = this.running.get(`${this.tasksDir}|${group.kind}|${item.name}`);
+    if (id) run("tab.close", { id, confirmed: true });
+    this.runTask(group, item, cx, true);
+  }
+
+  // Opens the Requests tab on a request (a listening port here).
+  tryRequest(req) {
+    const root = this.tasksDir ?? this.loc().cwd;
+    setShared("requests.open", { req, root, n: Date.now() });
+    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "Requests" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
+    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "Requests", mod: "requests", props: { requests: { root, req } } });
+  }
+
   // Finds the tab we just opened (tab.new returns nothing) so a second click selects it.
   settle() {
     const p = this.pending;
@@ -362,8 +382,11 @@ export default class Dev extends View {
   // A card heading that folds its rows; the choice is remembered, and the keyboard walks it like any row.
   foldHead(u, kf, id, title, { open, count, action }) {
     const flip = (cx) => { this.open[id] = !open; store("dev.open", this.open); cx.notify(); };
-    return u.sel(u.section(title, { id, open, count, action, onClick: flip }).px(G - 6).hover((x) => x.bg(u.rowSel)), this.kr(flip), kf);
+    return u.sel(u.section(title, { id, open, count, action, onClick: flip, strong: true }).px(G - 6).hover((x) => x.bg(u.rowSel)), this.kr(flip), kf);
   }
+
+  cardIds() { return [...(this.pins.size ? ["g-pinned"] : []), ...this.groups.map((g) => `g-${g.kind}`), ...this.env.map((f) => `env-${f.name}`)]; }
+  foldAll(open, cx) { for (const id of this.cardIds()) this.open[id] = open; store("dev.open", this.open); cx.notify(); }
 
   renderTasks(t, ico, empty, u) {
     if (!this.tasksReady) return u.state({ kind: "loading", title: "Looking for tasks…" });
@@ -380,6 +403,9 @@ export default class Dev extends View {
           .child(div().flex_none().w(ICO.ui).flex().justify_center().child(live ? u.dot(t.success, 7).loop("opacity", { from: 0.35, to: 1, period: 1200 }) : ico("play", ICO.inline).text_color(hot ? t.success : t.dim)))
           .child(div().flex_shrink_0().max_w("55%").truncate().font_medium().child(it.name))
           .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(it.sub ?? ""))
+          .when(live, (el) => el
+            .child(u.button(`stop-${key}`, "Stop", (cx) => this.stopTask(key, cx), { size: "sm", variant: "ghost", tip: "Send Ctrl+C to its terminal" }))
+            .child(u.button(`re-${key}`, "Restart", (cx) => this.restartTask(g, it, cx), { size: "sm", variant: "ghost", tip: "Close its tab and run it again" })))
           .when(hot, (el) => el.child(u.iconButton(`pin-${key}`, pinned ? "star-fill" : "star", (cx) => this.togglePin(key, cx), { tip: pinned ? "Unpin" : "Pin to the top" }).when(pinned, (b) => b.text_color(t.warning))));
     };
     // rows are built only for an open card: building one registers it for the keyboard, after its heading
@@ -396,6 +422,7 @@ export default class Dev extends View {
     if (!this.groups.length) rows.push(div().px(G).py(10).text_size(TYPE.meta).text_color(t.dim).child("No tasks found in this folder."));
     return v_flex().flex_1().min_h(0)
       .when(!!this.argsOpen, (el) => el.child(div().flex_none().px(G).pb(8).child(u.field(Input, this.argsIn, { icon: "terminal", h: 30 }))))
+      .child(h_flex().flex_none().px(G).gap(12).justify_end().child(u.link("fold-all", "Collapse all", (cx) => this.foldAll(false, cx), { color: t.muted })).child(u.link("open-all", "Expand all", (cx) => this.foldAll(true, cx), { color: t.muted })))
       .child(this.keyList(v_flex().id("task-list").flex_1().min_h(0).overflow_y_scrollbar().pt(2).pb(8).children(rows).children(this.renderEnv(t, u, kf))));
   }
 
@@ -471,6 +498,7 @@ export default class Dev extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(c ?? ""))
         .when(hot && !armed, (el) => el
           .child(u.iconButton(`o-${id}`, "external", () => browse(p), { disabled: !!loc.on, tip: `Open http://localhost:${p.port}` }))
+          .child(u.button(`rq-${id}`, "Request", () => this.tryRequest({ name: `GET localhost:${p.port}`, method: "GET", url: `http://localhost:${p.port}/` }), { size: "sm", variant: "ghost", disabled: !!loc.on, tip: "Send a request to it in Requests" }))
           .child(u.iconButton(`c-${id}`, "copy", (cx) => this.copy(`localhost:${p.port}`, cx), { tip: "Copy address" })))
         // stopping a process can't be undone: the first click arms, the second sends SIGTERM; Force (SIGKILL) only once armed
         .when(armed, (el) => el.child(u.link(`k-${id}`, "Force", (cx) => this.stop(p, "KILL", cx), { color: t.danger, tip: "Kill it now (SIGKILL)" })))
@@ -489,7 +517,7 @@ export default class Dev extends View {
     const nKeys = this.env.reduce((n, f) => n + f.pairs.length, 0), warn = this.env.some((f) => f.missing.length || f.pairs.some((p) => p.value === ""));
     const flipSec = (cx) => { this.envSec = !this.envSec; store("dev.envSec", this.envSec); cx.notify(); };
     const ssel = this.kr(flipSec);
-    out.push(u.sel(u.section("Environment", { id: "env-sec", open: this.envSec, onClick: flipSec, count: `${this.env.length} file${this.env.length > 1 ? "s" : ""} · ${nKeys} keys`,
+    out.push(u.sel(u.section("Environment", { strong: true, id: "env-sec", open: this.envSec, onClick: flipSec, count: `${this.env.length} file${this.env.length > 1 ? "s" : ""} · ${nKeys} keys`,
       action: warn && !this.envSec ? u.sev("warning", ICO.inline) : null }).px(G - 6).hover((x) => x.bg(u.rowSel)), ssel, kf).mt(4));
     if (!this.envSec) return out;
     // the filter's placeholder carries the hint the old footer strip had

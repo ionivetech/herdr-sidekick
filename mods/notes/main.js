@@ -1,5 +1,7 @@
 // Notes: a small checklist for each space (project), kept on this computer (localStorage).
 //   Enter adds a note · the box marks it done · the arrow hands it to the agent running in this space.
+// "Remind" notifies at a chosen time (while Herdr runs, else at the next start); "Search" looks in every space.
+// Requests sends notes here through shared("notes.add").
 // Sending is only offered to an agent terminal and asks first: pasting a note into a plain shell
 // would run it as a command.
 // In a git repo new notes belong to the current branch ({b: name}); notes without `b` (older ones, or made
@@ -8,7 +10,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, exec, hc, home, theme, run, window, layout, shared, watchFolder } from "herdr";
+import { spaces, panes, exec, hc, home, theme, run, window, layout, shared, watchFolder, notify } from "herdr";
 
 const ICON = (n) => `mods/notes/icons/${n}.svg`;
 import { ui, palette, onColor, G, TYPE, ROW, ICO, listKeys, shx, unix, keyOf, fwd } from "./ui.js";
@@ -18,6 +20,9 @@ const LINE = 18; // height of one body text line: glyphs beside wrapping text ce
 const remembered = (k) => { try { return new Set(JSON.parse(localStorage.getItem(k) ?? "[]")); } catch { return new Set(); } };
 const AGENT = /\b(claude|codex|gemini|aider|opencode|amp|cursor)\b/i; // whole names: "camp" or "cursorless" is not an agent
 const ago = (t) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+
+// "24/12 09:00" (the mod runtime ignores toLocaleString options)
+const when = (at) => { const d = new Date(at), p = (n) => String(n).padStart(2, "0"); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 // {spaceId: [{t, d, b?}]}; notes of spaces that no longer exist are dropped when this loads.
 function load() {
@@ -66,9 +71,37 @@ export default class Notes extends View {
     // Keyboard over the notes: ↑↓ select, Enter edits (or picks while selecting), Esc clears; the top bar asks via shared("panel.focus").
     this.kb = cx.focus_handle(); this.ks = { sel: null }; this.K = []; this.pfN = shared("panel.focus")?.n;
     cx.timer.every(120, () => { const pf = shared("panel.focus"); if (pf?.id === "notes" && pf.n && pf.n !== this.pfN) { this.pfN = pf.n; this.kb.focus(); } }); // focus may only move from a task, never during render
+    this.finding = false; this.q = ""; this.remind = null;
+    this.findIn = InputState.new({ placeholder: "Search notes in every space…" });
+    this.findIn.on("change", (_e, cx) => { this.q = this.findIn.value().trim().toLowerCase(); cx.notify(); });
+    this.addN = shared("notes.add")?.n;
+    cx.timer.every(500, (cx) => { if (this.receive()) cx.notify(); });
+    cx.timer.every(15000, (cx) => { if (this.ring()) cx.notify(); });
     // folded branch groups (All branches view) and the Scratch section (folded until opened once) are remembered
     this.brShut = remembered("notes.brShut"); this.padOpen = localStorage.getItem("notes.padOpen") === "1";
   }
+
+  receive() {
+    const m = shared("notes.add");
+    if (!m || m.n === this.addN || !m.space || !m.t) return false;
+    this.addN = m.n;
+    const list = this.all[m.space] ?? (this.all[m.space] = []);
+    if (list.length < 200) list.push({ t: String(m.t).slice(0, 500), d: false });
+    this.save();
+    return true;
+  }
+  // Notes whose reminder is due, in any space: notify once.
+  ring() {
+    let rang = false;
+    for (const [id, list] of Object.entries(this.all)) for (const it of list) {
+      if (!it.r || it.r > Date.now() || it.d) continue;
+      delete it.r; rang = true;
+      notify({ title: `Reminder · ${spaces().find((s) => s.id === id)?.name ?? "Notes"}`, body: it.t, level: "info" });
+    }
+    if (rang) this.save();
+    return rang;
+  }
+  setReminder(it, at, cx) { if (at) it.r = at; else delete it.r; this.remind = null; this.save(); cx.notify(); }
 
   space() { return spaces().find((s) => s.active); }
   folder(space = this.space()) { return fwd(panes().find((p) => p.terminal && p.cwd && (space?.tabs ?? []).some((t) => t.id === p.tab))?.cwd ?? space?.folder, space?.machine); }
@@ -214,8 +247,15 @@ export default class Notes extends View {
           .child(div().id(`nt-${i}`).flex_1().min_w(0).whitespace_normal().cursor_text().text_color(it.d ? t.dim : this.editing?.i === i ? t.accent : t.foreground).when(it.d, (x) => x.line_through())
             .tooltip("Click to edit").on_click((_e, cx) => this.edit(i, cx)).child(it.t))
           .when(hot && !ask, (el) => el
+            .child(u.button(`nr-${i}`, "Remind", (cx) => { this.remind = this.remind === it ? null : it; cx.notify(); }, { size: "sm", variant: "ghost", tip: "Notify me about this note later" }))
             .child(u.iconButton(`ns-${i}`, "send", (cx) => { this.sending = i; cx.notify(); }, { tip: "Hand this note to an agent" }).text_color(t.ai))
             .child(u.iconButton(`nd-${i}`, "trash", (cx) => { this.keepForUndo(space?.id ?? "-", "Note deleted", cx); list.splice(i, 1); this.sending = null; if (this.editing) this.stopEdit(cx); this.save(); cx.notify(); }, { tip: "Delete" }))))
+        .when(!!it.r, (el) => el.child(div().pl(BOX + 10).text_size(TYPE.meta).text_color(t.warning).child(`Reminder ${when(it.r)}`)))
+        .when(this.remind === it, (el) => el.child(h_flex().pl(BOX + 10).gap(6).flex_wrap().children([
+          ["30 min", () => Date.now() + 30 * 60e3], ["1 h", () => Date.now() + 3600e3], ["3 h", () => Date.now() + 3 * 3600e3],
+          ["Tomorrow 9:00", () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); }],
+          ...(it.r ? [["Remove", () => null]] : []),
+        ].map(([label, at], k) => u.button(`rm-${i}-${k}`, label, (cx) => this.setReminder(it, at(), cx), { size: "sm" })))))
         .when(ask, (el) => el.child(h_flex().pl(BOX + 10).gap(6).flex_wrap()
           .child(u.button(`ny-${i}`, "Send to running agent", (cx) => this.send(i, cx), { variant: "primary", size: "sm", icon: "send" }))
           .children(this.tools.map((tl) => u.button(`nt-${tl}-${i}`, `New ${tl}`, (cx) => this.spawn(i, tl, cx), { size: "sm", tip: `Start ${tl} in a new tab with this note as the prompt` })))
@@ -242,6 +282,8 @@ export default class Notes extends View {
         tip: !agent ? "No agent running in this space. Start one first." : !nPicked ? "Select notes first" : `Send ${nPicked} note${nPicked > 1 ? "s" : ""} to ${agent.title || agent.terminal} as a numbered list` }));
     const actions = [
       ...(branch ? [u.link("all-br", this.allBranches ? "This branch" : "All branches", (cx) => { this.allBranches = !this.allBranches; cx.notify(); }, { color: t.muted, tip: this.allBranches ? `Show only notes for ${branch}` : "Show the notes of every branch, grouped" })] : []),
+      u.link("find", this.finding ? "Close search" : "Search", (cx) => { this.finding = !this.finding; this.q = ""; this.findIn.set_value(""); if (this.finding) this.findIn.focus(); cx.notify(); }, { color: t.muted, tip: "Search the notes of every space" }),
+      div().w(10),
       ...(shownList.length && !picking ? [div().w(10), u.link("pick", "Select", (cx) => { this.picked = new Set(); this.sending = null; cx.notify(); }, { color: t.muted, tip: "Pick several notes and send them to the agent as one prompt" })] : []),
       div().w(4),
     ];
@@ -257,20 +299,28 @@ export default class Notes extends View {
         .when(hot || ask, (el) => el.child(u.confirm(`pad-d-${p.name}`, "Delete", ask, (v, cx) => { this.padDel = v ? p.name : null; cx.notify(); }, (cx) => this.deletePad(p, cx), { icon: "trash", tip: "Delete this scratch note" })));
     });
 
+    // search results replace this space's list; a click goes to that space
+    const found = this.finding && this.q ? Object.entries(this.all).flatMap(([id, l]) => l.filter((x) => x.t.toLowerCase().includes(this.q)).map((x) => [spaces().find((s) => s.id === id), x])).filter(([s]) => s).slice(0, 100) : [];
+    const hits = found.map(([s, x], i) => u.sel(v_flex().id(`hit-${i}`).flex_none().px(G - 6).py(5).gap(2).cursor_pointer().hover((h) => h.bg(u.rowSel)), false)
+      .on_click((_e, cx) => { this.finding = false; this.q = ""; run("space.select", { id: s.id }); cx.notify(); })
+      .child(div().whitespace_normal().text_color(x.d ? t.dim : t.foreground).child(x.t))
+      .child(div().text_size(TYPE.meta).text_color(t.dim).child(`${s.name || "space"}${x.b ? ` · ${x.b}` : ""}${x.d ? " · done" : ""}`)));
     if (this.ks.sel != null && this.ks.sel >= K.length) this.ks.sel = K.length ? K.length - 1 : null; // the list shrank
     return v_flex().id("notes").size_full().bg(t.surface).text_color(t.foreground).text_size(TYPE.body)
       .child(u.header({ title: "Notes", subtitle: space?.name ? `${space.name}${branch ? ` · ${branch}` : ""}${shownList.length ? ` · ${shownList.length - done} open` : ""}` : "No space", actions }))
       .child(div().flex_none().px(G).pt(2).pb(10).child(u.field(Input, this.input, { icon: this.editing ? "check" : "plus",
         trailing: this.editing ? [u.link("edit-x", "Cancel", (cx) => this.stopEdit(cx), { color: t.muted, tip: "Keep the note as it was" }), div().w(6)] : [] })))
+      .when(this.finding, (el) => el.child(div().flex_none().px(G).pb(8).child(u.field(Input, this.findIn, { icon: null }))))
       .when(!!this.msg, (el) => el.child(u.banner("info", this.msg, [u.iconButton("msg-x", "close", (cx) => { this.msg = null; cx.notify(); }, { tip: "Dismiss" })], { id: "note-msg" })))
       .when(!!this.undo, (el) => el.child(u.undoBar(this.undo.label, (cx) => { this.all[this.undo.key] = this.undo.prev; this.undo = null; this.save(); cx.notify(); }, { id: "note-undo-bar" })))
       // shortcut: the selected note is not scrolled into view; add a ScrollHandle if lists get long (max 200 notes)
       .child(v_flex().id("notes-list").flex_1().min_h(0).overflow_y_scrollbar()
         .track_focus(this.kb).on_mouse_down("left", () => this.kb.focus())
         .on_key_down(listKeys(this.ks, () => this.K.length, { onEnter: (i, cx) => this.K[i]?.(cx), onEscape: (cx) => { if (this.picked) this.picked = null; else { this.ks.sel = null; this.sending = null; } cx.notify(); } }))
-        .children(rows)
-        .when(done > 0 && !picking, (el) => el.child(h_flex().px(G).py(8).child(u.link("clear-done", `Clear ${done} done`, (cx) => { this.keepForUndo(space?.id ?? "-", `${done} done note${done === 1 ? "" : "s"} cleared`, cx); this.all[space?.id ?? "-"] = list.filter((x) => !(x.d && this.visible(x))); this.sending = null; if (this.editing) this.stopEdit(cx); this.save(); cx.notify(); }, { color: t.muted }))))
-        .when(!rows.length, (el) => el.child(u.empty({ title: branch && !this.allBranches ? `No notes for ${branch}` : "No notes for this space", body: "Write the next step above and press Enter. Send a note to an agent when you are ready." }))))
+        .children(this.finding && this.q ? hits : rows)
+        .when(this.finding && !!this.q && !hits.length, (el) => el.child(div().px(G).py(8).text_size(TYPE.meta).text_color(t.dim).child("No note matches.")))
+        .when(done > 0 && !picking && !this.finding, (el) => el.child(h_flex().px(G).py(8).child(u.link("clear-done", `Clear ${done} done`, (cx) => { this.keepForUndo(space?.id ?? "-", `${done} done note${done === 1 ? "" : "s"} cleared`, cx); this.all[space?.id ?? "-"] = list.filter((x) => !(x.d && this.visible(x))); this.sending = null; if (this.editing) this.stopEdit(cx); this.save(); cx.notify(); }, { color: t.muted }))))
+        .when(!rows.length && !this.finding, (el) => el.child(u.empty({ title: branch && !this.allBranches ? `No notes for ${branch}` : "No notes for this space", body: "Write the next step above and press Enter. Send a note to an agent when you are ready." }))))
       .child(pickBar || div())
       // Scratch: folded by default; open, it is at most three rows tall and scrolls, so it never squeezes the notes
       .child(v_flex().flex_none().py(4).border_t(1).border_color(u.line)

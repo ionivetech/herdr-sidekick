@@ -48,6 +48,7 @@ Click a picture for what it does. The status bar also shows your [Claude and Cod
 | [Explorer and editor](#explorer-and-editor) | File tree, file tabs with find, outline and blame, project search | `code-editor` |
 | [Dev](#dev) | Scripts to run, ports in use, checker problems | `devtools` |
 | [API](#api) | Read the project's OpenAPI / Swagger file | `api-docs` |
+| [Requests](#requests) | Send HTTP requests, saved per project | `requests` |
 | [Notes](#notes) | A checklist per space, sent to an agent in one click; scratch notes | `notes`, `scratch` |
 | [Quick open](#quick-open) | Any file by a few letters, or text search | `quick-open` |
 | [AI usage](#ai-usage) | Claude and Codex limits, reset time and pace in the status bar | `ai-usage` |
@@ -114,6 +115,7 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 - **Tasks:** one click runs scripts from package.json, Makefile, justfile, Taskfile, composer, deno, Rakefile, Cargo or Go. Each file's list folds, `.env` files show how many keys are missing or empty, and values stay hidden.
 - **Ports:** what is listening and which folder started it, with Stop.
 - **Problems:** runs tsc, eslint, go vet, golangci-lint or ruff. A click opens the file at the line and column, and the top bar shows the count.
+- A running task has **Stop** (Ctrl+C) and **Restart**. **Collapse all** folds the lists.
 
 ![Problems as a tab: four TypeScript errors grouped by file](docs/screenshots/10-problems.png)
 
@@ -123,9 +125,20 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![An endpoint in the API tab: the request body, a request example and the 201 response schema](docs/screenshots/11-api.png)
 
+**Try it** opens the endpoint in Requests; **Copy curl** turns it into a command.
+
+### Requests
+
+**An HTTP client next to the code.** Open it from the API panel, a port in Dev, or the command palette ("Requests").
+
+- Requests are saved per project folder on this computer. Params and headers are one `key: value` per line; `#` switches a line off.
+- `{{NAME}}` is filled from the `.env` file you pick. Secrets typed as plain text are not saved; responses are never saved.
+- Sends with `curl` (30 s, 5 MB, http and https only, redirects are shown, not followed). This computer only.
+- **Copy curl** turns `{{NAME}}` into `$NAME`; **To Notes** keeps the method, URL and status.
+
 ### Notes
 
-**The to-do list next to the agent.** <kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> keeps a checklist per space. Send a note to the running agent, or start a Claude or Codex tab with it as the prompt. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> opens scratch notes, kept for 7 days.
+**The to-do list next to the agent.** A note can remind you later, and Search looks through every space. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> keeps a checklist per space. Send a note to the running agent, or start a Claude or Codex tab with it as the prompt. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> opens scratch notes, kept for 7 days.
 
 ![The Notes panel with a checklist for the acme-shop space](docs/screenshots/12-notes.png)
 
@@ -233,6 +246,7 @@ mods/
   code-editor    Explorer, file tabs, project search
   devtools       Dev panel: tasks, ports, problems
   api-docs       OpenAPI reader
+  requests       HTTP client
   notes          Notes panel
   scratch        scratch notes
   quick-open     go to file or text

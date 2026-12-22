@@ -8,6 +8,7 @@ import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualLi
 import { theme, props, spaces, panes, focused, exec, readTextFile, run, shared, setShared, settings, notify, window } from "herdr";
 import { tilde, ui, palette, mix, G, GT, TYPE, ROW, RADIUS, ICO, listKeys, splitState, shx, fwd } from "./ui.js";
 import { parseSpec } from "./yaml.js";
+import { newRequest, curlCommand, fromOperation } from "./reqlib.js";
 import { METHODS, model, params, requestBodies, responses, typeLabel, children, deref, lineOf } from "./model.js";
 
 // JSON text of an example, cut at ~20 KB: YAML aliases can nest a tiny file into billions of nodes.
@@ -153,6 +154,19 @@ export default class ApiDocs extends View {
     else run("tab.new", { name: baseName(path), mod: "code-editor", props: { file: path, root: this.root, on: this.on, line } });
   }
 
+  // The chosen endpoint as a request for the Requests mod (and for curl).
+  asRequest(o) {
+    const { spec, m } = this.doc, body = requestBodies(spec, o)?.contents[0];
+    const req = fromOperation({ method: o.method, path: o.path, server: m.servers[0], params: params(spec, o), body: body ? body.example ?? {} : null, type: body?.type, name: "" });
+    return (o.op.security ?? spec.security ?? []).length ? newRequest({ ...req, auth: { type: "bearer", token: "{{TOKEN}}" } }) : req;
+  }
+  openRequests(req = null) {
+    const root = this.root;
+    if (req) setShared("requests.open", { req, root, n: Date.now() });
+    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "Requests" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
+    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "Requests", mod: "requests", props: { requests: { root, req } } });
+  }
+
   // ---- shared pieces ----------------------------------------------------------------------------
   // A method as a tinted pill: one width everywhere, monospace, the colour as text.
   badge(t, method) {
@@ -289,6 +303,10 @@ export default class ApiDocs extends View {
     const col = (id) => v_flex().id(id).flex_1().min_w(0).h_full().overflow_y_scrollbar().px(GT).py(GT).text_size(TYPE.body);
     const body = col("api-detail");
     const actions = h_flex().gap(4).child(u.button("api-open", "Open in file", () => this.openInFile(), { variant: "ghost", size: "sm", icon: "open" }));
+    const op = m.ops.find((x) => x.key === this.sel);
+    if (op) actions
+      .child(u.button("api-curl", "Copy curl", (cx) => this.copy(curlCommand(this.asRequest(op)), "curl command", cx), { variant: "ghost", size: "sm", icon: "copy", tip: "Placeholders become $variables" }))
+      .child(u.button("api-try", "Try it", () => this.openRequests(this.asRequest(op)), { variant: "primary", size: "sm", tip: "Open this endpoint in Requests and send it" }));
     if (this.sel?.startsWith("schema ")) {
       const name = this.sel.slice(7), s = (m.v2 ? spec.definitions : spec.components?.schemas)?.[name];
       return body.child(h_flex().gap(10).items_center().child(div().flex_1().font_family(mono).text_size(TYPE.tab).font_semibold().child(name)).child(actions))
@@ -353,6 +371,7 @@ export default class ApiDocs extends View {
     const head = u.header({ id: "api-hdr", title: this.doc?.m?.title || "API", tip: this.file ? tilde(this.file.startsWith("/") ? this.file : `${this.root}/${this.file}`) : "",
       subtitle: this.file ? `${this.file}${this.doc?.m?.version ? ` · v${this.doc.m.version}` : ""}` : this.root ? tilde(this.root) : "",
       actions: [fileMenu, !this.tab && this.file ? u.openBig("api-big", () => openTab(this.file, this.root, this.on, null), "Open this API in a tab") : null,
+        !this.tab ? u.button("api-rq", "Requests", () => this.openRequests(), { variant: "ghost", size: "sm", tip: "Send HTTP requests" }) : null,
         u.iconButton("api-refresh", "refresh", retry, { tip: "Read again", loading: this.loading })].filter(Boolean) });
     if (!this.tab) {
       root.child(head);

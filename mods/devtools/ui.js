@@ -206,11 +206,12 @@ export function ui(t0, iconPath) {
   const segmented = tabs; // old name
 
   // Group heading: sentence case, dim, count, an action on the right; `open` puts a fold chevron first.
-  const section = (title, { count: n, action, id, onClick, open } = {}) => h_flex().id(id ?? `sec-${title}`).flex_none().h(ROW.list).px(G).gap(6).items_center()
+  // `strong`: a heading that has to stand out from its rows (bold, foreground, the count in a pill)
+  const section = (title, { count: n, action, id, onClick, open, strong } = {}) => h_flex().id(id ?? `sec-${title}`).flex_none().h(ROW.list).px(G).gap(6).items_center()
     .when(!!onClick, (el) => el.cursor_pointer().on_click((_e, cx) => onClick(cx)))
     .when(open !== undefined, (el) => el.child(ico(open ? "chevron-down" : "chevron-right", ICO.inline).text_color(t.dim)))
-    .child(div().flex_none().text_size(TYPE.meta).font_medium().text_color(t.dim).child(String(title)))
-    .when(n != null, (el) => el.child(div().text_size(TYPE.meta).text_color(t.dim).child(String(n))))
+    .child(div().flex_none().text_size(strong ? TYPE.body : TYPE.meta).when(!!strong, (x) => x.font_semibold()).when(!strong, (x) => x.font_medium()).text_color(strong ? t.foreground : t.dim).child(String(title)))
+    .when(n != null, (el) => el.child(div().text_size(TYPE.meta).text_color(t.dim).when(!!strong, (x) => x.px(6).rounded(8).bg(soft).text_color(t.muted)).child(String(n))))
     .child(div().flex_1()).when(!!action, (el) => el.child(action));
 
   // Nothing to show: one calm line, one hint, maybe one action.
