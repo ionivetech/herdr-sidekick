@@ -403,7 +403,7 @@ export function maskSecrets(text) {
     .replace(/(:\/\/)[^/@\s:]+:[^/@\s]+@/g, "$1***@")
     .replace(/((?:authorization|token|secret|passw(?:or)?d|pwd|api[-_]?key|cookie|session(?:[-_]?id)?|signature|private[-_]?key)[\w-]*["']?\s*[:=]\s*["']?)(?!\*\*\*|Bearer |Basic |\{\{|\$)[^\s"'&,;]+/gi, "$1***")
     .replace(/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, "[email]")
-    .replace(/(?<![\w.])\+?\d[\d -]{9,17}\d(?![\w.])/g, "[number]");
+    .replace(/(?<![\w.])(\+\d[\d -]{8,16}\d|\d{10,17})(?![\w.])/g, "[number]"); // phone, NIK, card, account
 }
 // Puts `text` in the space's Notes with the send choice open: nothing reaches an agent without that click.
 export function toAgent(text, space) {
