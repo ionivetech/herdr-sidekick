@@ -124,7 +124,7 @@ export class CommitTab {
 
     const left = v_flex().size_full().bg(t.surface).track_focus(this.kb)
       .on_key_down(listKeys(this.list, () => files.length, { onEnter: (i, cx) => this.select(i, cx), onMove: (i, cx) => { this.scroll.scroll_to_item(i); this.select(i, cx); } }))
-      .child(div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy))))
+      .child(div().relative().flex_none().mb(6).child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy))))
       .when(!!this.note, (el) => el.child(div().h(8).flex_none()).child(u.banner("danger", this.note, [u.iconButton("cm-note-x", "close", (cx) => { this.note = null; cx.notify(); }, { tip: "Dismiss" })], { id: "cm-note" })))
       .when(!!body, (el) => el.child(div().id("cm-msg").flex_none().max_h(160).px(GT).pb(10).overflow_y_scrollbar()
         .child(div().text_size(TYPE.body).text_color(t.muted).whitespace_normal().child(body))))

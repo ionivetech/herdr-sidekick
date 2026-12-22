@@ -369,7 +369,7 @@ export default class Dev extends View {
       : this.renderProblems(t, u);
     if (this.ks.sel != null && this.ks.sel >= this.K.length) this.ks.sel = this.K.length ? this.K.length - 1 : null; // the list shrank
     return v_flex().id("dev").size_full().bg(this.big ? t.background : t.surface).text_color(t.foreground).text_size(TYPE.body)
-      .child(header).child(u.progress(loading)).when(!this.big, (el) => el.child(tabs)).child(errorBar || div()).child(body);
+      .child(header).child(u.progress(loading).mb(6)).when(!this.big, (el) => el.child(tabs)).child(errorBar || div()).child(body);
   }
 
   // The scrolling list of the current view: takes the keyboard (↑↓ Home End, Enter = click, Esc = clear).

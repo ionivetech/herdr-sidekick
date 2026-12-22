@@ -391,7 +391,7 @@ export class Explorer {
           .child(div().flex_none().max_w("60%").truncate().font_medium().child(name))
           .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(dir));
       });
-      return root.child(header).child(u.progress(!!s.indexing)).child(searchBox)
+      return root.child(header).child(u.progress(!!s.indexing).mb(6)).child(searchBox)
         .when(!!s.indexing && !s.index, (el) => el.child(u.state({ kind: "loading", title: "Indexing…" })))
         .when(!hits.length && !!s.index, (el) => el.child(u.empty({ icon: "search", title: "No file or folder matches", body: "Every word must appear in the path." })))
         .when(hits.length > 0, (el) => el.child(v_flex().id("hits").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.hitsScroll).py(4)
@@ -418,7 +418,7 @@ export class Explorer {
       return list(e, cx);
     };
 
-    return root.child(header).child(u.progress(!s.ready)).child(searchBox)
+    return root.child(header).child(u.progress(!s.ready).mb(6)).child(searchBox)
       .when(!!this.error, (el) => el.child(u.banner("danger", this.error, [
         u.button("err-retry", "Retry", (cx) => { this.error = null; this.reloadAll(s).then(() => cx.notify()); }, { size: "sm", icon: "refresh" }),
         u.iconButton("err-x", "close", (cx) => { this.error = null; cx.notify(); }, { tip: "Dismiss" }),

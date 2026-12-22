@@ -232,7 +232,7 @@ export class FindPanel {
     };
     this.keys = listKeys(this, rows.length, { onEnter: (i, cx) => rows[i] && act(rows[i], cx), onMove: (i) => i != null && this.list.scroll_to_item(i) });
 
-    return root.child(header).child(u.progress(this.busy || this.replacing)).child(fields)
+    return root.child(header).child(u.progress(this.busy || this.replacing).mb(6)).child(fields)
       .when(!!this.error, (el) => el.child(u.banner("danger", this.error, [], { id: "find-err" })))
       .when(!!this.report, (el) => el.child(u.banner(this.skipped(this.report) ? "warning" : "success", `Replaced ${this.report.n} in ${this.report.files} file${this.report.files === 1 ? "" : "s"}. ${this.skipped(this.report)}`, [u.iconButton("rep-x", "close", (cx) => { this.report = null; cx.notify(); }, { tip: "Dismiss" })], { id: "find-rep" })))
       .when(!!note, (el) => el.child(div().flex_none().px(G).pb(6).text_size(TYPE.meta).text_color(t.dim).child(note)))

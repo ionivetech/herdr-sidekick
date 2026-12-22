@@ -84,7 +84,7 @@ export class HistoryTab {
         onEnter: (i, cx) => { if (items[i] === MORE) this.more(cx); else this.select(i, cx); },
         onMove: (i, cx) => { this.scroll.scroll_to_item(i); if (items[i] !== MORE) this.select(i, cx); },
       }))
-      .child(div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
+      .child(div().relative().flex_none().mb(6).child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
       .child(this.error ? u.state({ kind: "error", title: "Could not read the history", body: this.error, retry: (cx) => cx.spawn(async (cx) => this.load(cx)) })
         : !this.commits ? u.state({ kind: "loading", title: "Reading the history…" })
         : !all.length ? u.state({ icon: "branch", title: "No commits yet" }) : list);

@@ -203,7 +203,7 @@ export class ReviewTab {
         u.button("acc-all", busy ? `${this.busy}…` : "Accept all", (cx) => this.acceptAll(cx), { variant: "primary", size: "sm", loading: busy, disabled: !files.length, tip: "Keep every change and finish this review" }),
       ],
     });
-    const top = div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy)));
+    const top = div().relative().flex_none().mb(6).child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy)));
     const note = (el) => el.when(!!this.note, (e) => e.child(u.banner("danger", this.note, [u.iconButton("rv-note-x", "close", (cx) => { this.note = null; cx.notify(); }, { tip: "Dismiss" })], { id: "rv-note" })));
     const page = v_flex().id("review").size_full().bg(t.background).text_color(t.foreground).text_size(TYPE.body).child(top).map(note);
     if (this.files === null) return page.child(u.state({ kind: "loading", title: "Reading changes…" }));

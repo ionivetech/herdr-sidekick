@@ -156,7 +156,7 @@ export class CompareTab {
       .child(Scrollbar.vertical("cmp-files").absolute().inset_0());
     const left = v_flex().size_full().bg(t.surface).track_focus(this.kb)
       .on_key_down(listKeys(this.list, () => (this.files ?? []).length, { onEnter: (i, cx) => this.select(this.files[i], cx), onMove: (i, cx) => { this.scroll.scroll_to_item(i); this.select(this.files[i], cx); } }))
-      .child(div().relative().flex_none().child(head).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
+      .child(div().relative().flex_none().mb(6).child(head).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
       .child(this.error ? u.state({ kind: "error", title: "Could not compare", body: this.error, retry: (cx) => { cx.spawn(async (cx) => this.load(cx)); } })
         : !this.files ? u.state({ kind: "loading", title: "Comparing…" })
         : !files.length ? u.state({ icon: "check", title: `Nothing differs from ${this.base}` }) : list);
