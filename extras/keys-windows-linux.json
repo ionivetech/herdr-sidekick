@@ -28,5 +28,9 @@
     "ctrl-7": "tab.select:7",
     "ctrl-8": "tab.select:8",
     "ctrl-9": "tab.select:9"
+  },
+  "mod:code-editor": {
+    "ctrl-f": "code-editor.find-in-file",
+    "ctrl-g": "code-editor.find-in-file"
   }
 }

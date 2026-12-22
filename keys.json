@@ -29,5 +29,9 @@
     "ctrl-8": "tab.select:8",
     "ctrl-9": "tab.select:9",
     "cmd-shift-p": "app.palette"
+  },
+  "mod:code-editor": {
+    "cmd-f": "code-editor.find-in-file",
+    "cmd-g": "code-editor.find-in-file"
   }
 }

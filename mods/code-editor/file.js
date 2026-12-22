@@ -1,12 +1,13 @@
 import { canTest, runTestsFor } from "./tests.js";
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
-import { readTextFile, writeTextFile, theme, settings, window, notify, shared, spaces, exec, home, watchFolder } from "herdr";
+import { readTextFile, writeTextFile, theme, settings, window, notify, shared, spaces, exec, home, watchFolder, nextCommand } from "herdr";
 import { jsonRows } from "./json.js";
 import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, loadBlame, blameEntry } from "./history.js";
-import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer } from "./common.js";
+import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer, askFind } from "./common.js";
 import { symbolsOf } from "./symbols.js";
 import { buildRegex } from "./search.js";
+import { tokens, langOf as syntaxOf } from "./syntax.js";
 import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
 const REPLACE_KEY = () => (isMac() ? keyLabel("cmd-alt-f") : keyLabel("ctrl-h")); // Ctrl+Alt is AltGr on Windows
 
@@ -31,6 +32,24 @@ export function parseTable(text, sep, max = 20000) {
   if ((cell || row.length) && rows.length < max) { row.push(cell); rows.push(row); }
   return rows;
 }
+
+// ---- pure: a line's syntax tokens cut at the matches (self-check loads this) ----------------
+// toks: [[text, role]], hits: [[matchIndex, from, to]] in line columns, skip: columns left out in front.
+export function markLine(toks, hits, skip = 0, max = 300) {
+  const out = []; let pos = 0;
+  for (const [text, role] of toks) {
+    const end = pos + text.length;
+    let at = Math.max(pos, skip);
+    while (at < Math.min(end, skip + max)) {
+      const hit = hits.find(([, a, b]) => at >= a && at < b), next = hit ? hit[2] : Math.min(end, ...hits.map(([, a]) => a).filter((a) => a > at));
+      const to = Math.min(end, next, skip + max);
+      out.push({ text: text.slice(at - pos, to - pos), role, hit: hit ? hit[0] : null }); at = to;
+    }
+    pos = end;
+  }
+  return out;
+}
+// ---- end pure ----
 
 // One file in one Herdr tab: breadcrumb, editor with syntax highlighting, status bar. Markdown and SVG
 // have a preview toggle, images open as pictures. Saving is compare-and-swap (writeTextFile gets the
@@ -68,7 +87,9 @@ export class FileTab {
     this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState("file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
     this.kb = cx.focus_handle(); this.focusN = 0;
     this.boot(cx);
-    cx.timer.every(200, () => this.checkFocus());
+    this.findN = shared("code-editor.findfile")?.n ?? 0;
+    cx.timer.every(200, (cx) => { this.checkFocus(); this.checkFindKey(cx); });
+    cx.spawn(async () => { for (;;) askFind(await nextCommand()); });
     cx.timer.every(2500, (cx) => this.poll(cx));
     // Local files: re-read only when the watcher says this file changed, instead of every 2.5 s.
     if (!this.on) cx.spawn(async (cx) => {
@@ -82,6 +103,17 @@ export class FileTab {
       this.tickBlame(cx);
       if (this.auto && this.dirty && !this.saving && !this.conflict) this.save(cx);
     });
+  }
+
+  // ⌘F from keys.json lands in any copy of this mod; the file tab on screen opens its find bar.
+  checkFindKey(cx) {
+    const r = shared("code-editor.findfile");
+    if (!r || r.n === this.findN) return;
+    this.findN = r.n;
+    const shown = spaces().find((s) => s.active)?.tabs?.find((t) => t.active)?.id;
+    if (!this.state || (this.id && shown !== this.id)) return;
+    if (this.preview && !this.sep) this.preview = false;
+    this.openFind(cx, r.replace);
   }
 
   // openFile asked for this tab: take the keyboard, so ⌘F and friends work without a click first.
@@ -210,7 +242,13 @@ export class FileTab {
     (replace && this.find.replace ? this.find.rep : this.find.input).focus(); cx.notify();
   }
 
-  closeFind(cx) { this.find?.input.release(); this.find?.rep.release(); this.find = null; this.state?.focus(); cx.notify(); }
+  closeFind(cx) {
+    const f = this.find, m = f?.ms[f.hit - 1], line = f?.lines[f.hit - 1];
+    f?.input.release(); f?.rep.release(); this.find = null;
+    // back in the editor at the match that was on screen
+    if (m) this.goto(line, [m[0] - f.starts[line - 1], m[1] - f.starts[line - 1]], cx); else this.state?.focus();
+    cx.notify();
+  }
 
   // The find box as a global regex (same rules as project search), or null when empty or bad.
   findRx() {
@@ -230,6 +268,10 @@ export class FileTab {
       ms.push([m.index, m.index + m[0].length]); lines.push(line);
     }
     f.ms = ms; f.lines = lines; f.hit = Math.min(f.hit, ms.length);
+    f.rows = text.split("\n"); f.starts = [0];
+    for (const r of f.rows) f.starts.push(f.starts[f.starts.length - 1] + r.length + 1);
+    f.byLine = new Map();
+    lines.forEach((n, k) => { if (!f.byLine.has(n)) f.byLine.set(n, []); f.byLine.get(n).push(k); });
   }
 
   findNext(dir, cx) {
@@ -245,32 +287,46 @@ export class FileTab {
     this.showMatch(k, cx);
   }
 
-  // Selects match `k`; the editor scrolls to it by itself.
+  // Selects match `k` and centres its line in the find view.
   showMatch(k, cx) {
     const f = this.find, [a, b] = f.ms[k];
     f.hit = k + 1; f.at = a;
-    f.list.scroll_to_item(k, "center");
+    f.list.scroll_to_item(f.lines[k] - 1, "center");
     this.state.set_selected_range({ start: a, end: b });
     cx.notify();
   }
 
-  // The matches as rows, the keyword marked: the editor itself can't paint search highlights.
-  findResults(t) {
-    const f = this.find, text = this.state.value(), mark = mix(t.surface, t.accent, 0.4), mono = settings().font_family;
+  // While searching, the file is drawn here with every match marked (the editor can't paint highlights).
+  // Click a line, or close find, to go back to editing there.
+  // shortcut: long lines are cut, not wrapped, and a match past the line's end of a multi-line pattern is not marked.
+  findView(t) {
+    const f = this.find, cc = codeColors(palette(theme())), lang = syntaxOf(this.path), mono = settings().font_family;
+    const mark = mix(t.background, t.warning, 0.28), strong = mix(t.background, t.warning, 0.6), tab = " ".repeat(this.indent?.size ?? 2);
+    const digits = String(f.rows.length).length;
     const row = (i) => {
-      const [a, b] = f.ms[i] ?? [0, 0], start = text.lastIndexOf("\n", a - 1) + 1, nl = text.indexOf("\n", a), end = nl < 0 ? text.length : nl;
-      const lead = text.slice(start, end).length - text.slice(start, end).trimStart().length, from = Math.max(start + lead, a - 40), on = i === f.hit - 1;
-      return h_flex().id(String(i)).h(ROW.dense).px(8).gap(8).items_center().cursor_pointer().when(on, (el) => el.bg(mix(t.surface, t.accent, 0.16))).when(!on, (el) => el.hover((x) => x.bg(t.hover)))
-        .child(div().flex_none().w(34).text_right().text_size(TYPE.meta).text_color(t.dim).child(String(f.lines[i] ?? "")))
-        .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().font_family(mono).text_size(TYPE.mono).text_color(t.muted)
-          .child(div().flex_none().child(text.slice(from, a)))
-          .child(div().flex_none().rounded(3).bg(mark).text_color(t.foreground).child(text.slice(a, Math.min(b, end, a + 80))))
-          .child(div().flex_1().min_w(0).truncate().child(text.slice(Math.min(b, end), Math.min(end, b + 120)))));
+      const raw = (f.rows[i] ?? "").replace(/\r$/, ""), start = f.starts[i];
+      const hits = (f.byLine.get(i + 1) ?? []).map((k) => [k, f.ms[k][0] - start, Math.min(raw.length, f.ms[k][1] - start)]);
+      const cur = hits.find((h) => h[0] === f.hit - 1), skip = cur && cur[1] > 80 ? cur[1] - 40 : 0;
+      const spans = markLine(lang ? tokens(lang, raw) : [[raw, null]], hits, skip).map((p) => div().flex_none()
+        .when(!!cc[p.role], (el) => el.text_color(cc[p.role]))
+        .when(p.hit !== null, (el) => el.rounded(2).bg(p.hit === f.hit - 1 ? strong : mark))
+        .child(p.text.replaceAll("\t", tab)));
+      return h_flex().id(String(i)).h(28).items_center().cursor_pointer().when(!!cur, (el) => el.bg(mix(t.background, t.foreground, 0.06)))
+        .child(div().flex_none().w(digits * 9 + 28).pr(20).text_right().text_color(cur ? t.foreground : t.dim).child(String(i + 1)))
+        .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().when(skip > 0, (el) => el.child(div().flex_none().text_color(t.dim).child("…"))).children(spans));
     };
-    return div().flex_none().mt(4).h(Math.min(f.ms.length, 6) * ROW.dense).relative().overflow_hidden()
-      .child(v_virtual_list("find-hits", f.ms.length, ROW.dense, (i) => String(i), (range) => Array.from({ length: range.end - range.start }, (_, k) => row(range.start + k)))
-        .on_item_click((key, cx) => this.showMatch(+key, cx)).track_scroll(f.list).absolute().inset_0())
-      .child(Scrollbar.vertical("find-hits").absolute().inset_0());
+    return div().flex_1().min_h(0).relative().overflow_hidden().pl(12).pt(6).font_family(mono).text_size(14)
+      .child(v_virtual_list(`find-view-${this.path}`, f.rows.length, 28, (i) => String(i), (range) => Array.from({ length: range.end - range.start }, (_, k) => row(range.start + k)))
+        .on_item_click((key, cx) => this.editAt(+key, cx)).track_scroll(f.list).absolute().inset_0())
+      .child(Scrollbar.vertical(`find-view-${this.path}`).absolute().inset_0());
+  }
+
+  // Leave find with the cursor on line `i` (0-based), on its first match when it has one.
+  editAt(i, cx) {
+    const k = this.find.byLine.get(i + 1)?.[0];
+    if (k !== undefined) this.find.hit = k + 1; else { this.find.hit = 0; }
+    this.closeFind(cx);
+    if (k === undefined) this.goto(i + 1, null, cx);
   }
 
   // The replacement for one match: with .* on, $1 etc. refer to the groups.
@@ -715,10 +771,9 @@ export class FileTab {
       .when(f.replace && !this.readonly, (el) => el.child(h_flex().gap(4).items_center().pl(ROW.dense + 2)
         .child(box(f.rep, "undo"))
         .child(ghost("f-one", "Replace", "check", (cx) => this.replaceOne(cx), { keep: true, tip: "Replace this match and go to the next (Enter)" }))
-        .child(ghost("f-all", f.ms.length ? `All ${f.ms.length}` : "All", "check", (cx) => this.replaceAll(cx), { keep: true, tip: `Replace every match (${keyLabel("cmd-enter")}). ${keyLabel("cmd-z")} undoes it.` }))))
-      .when(!!f && f.ms.length > 0, (el) => el.child(this.findResults(t)));
+        .child(ghost("f-all", f.ms.length ? `All ${f.ms.length}` : "All", "check", (cx) => this.replaceAll(cx), { keep: true, tip: `Replace every match (${keyLabel("cmd-enter")}). ${keyLabel("cmd-z")} undoes it.` }))));
     const resolver = this.conflicts.length > 0 && !this.rawMode && !this.on && !this.picture && !this.preview;
-    const main = v_flex().size_full().min_w(0).min_h(0).relative().child(resolver ? this.conflictView(t, ghost, u) : body)
+    const main = v_flex().size_full().min_w(0).min_h(0).relative().child(f?.ms.length && !this.preview ? this.findView(t) : resolver ? this.conflictView(t, ghost, u) : body)
       .when(!!findBar && !this.preview, (el) => el.child(findBar));
     return root.child(bar)
       .when(this.partial, (el) => el.child(banner("bn-partial", "info", "This file is over 1 MB: showing the first 1 MB, read-only.", [ghost("p-ext", "Open in app", "external", () => this.openExternal(), { keep: true })])))

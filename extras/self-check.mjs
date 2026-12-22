@@ -22,6 +22,7 @@ ok(jsonRows({ a: 1, b: [1, 2] }, new Set(), new Set()).rows.length === 3, "json 
 // partial staging and conflict blocks (git-panel/patch.js; the live copy until sync-from-live brings it here)
 const patchSrc = [path.join(root, "git-panel/patch.js"), path.join(process.env.HERDR_APP_HOME ?? path.join(os.homedir(), ".config/herdr-app"), "mods/git-panel/patch.js")].find((f) => fs.existsSync(f));
 const pt = await load(fs.readFileSync(patchSrc, "utf8"));
+const src = (f, from, to) => { const c = [path.join(root, f), path.join(process.env.HERDR_APP_HOME ?? path.join(os.homedir(), ".config/herdr-app"), "mods", f)].map((x) => (fs.existsSync(x) ? fs.readFileSync(x, "utf8") : "")).find((x) => x.includes(from)) ?? ""; return c.slice(c.indexOf(from), c.indexOf(to)); };
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gp-check-")), sh = (...a) => execFileSync("git", a, { cwd: tmp, encoding: "utf8" });
   const write = (t) => fs.writeFileSync(path.join(tmp, "f.txt"), t), index = () => sh("show", ":f.txt");
@@ -73,7 +74,6 @@ const { parseProblems } = await load(part("devtools/parse.js", "// Joins a check
 }
 // code-editor: project search, outline symbols, git porcelain, agent files (live copy until synced)
 {
-  const src = (f, from, to) => { const c = [path.join(root, f), path.join(process.env.HERDR_APP_HOME ?? path.join(os.homedir(), ".config/herdr-app"), "mods", f)].map((x) => (fs.existsSync(x) ? fs.readFileSync(x, "utf8") : "")).find((x) => x.includes(from)) ?? ""; return c.slice(c.indexOf(from), c.indexOf(to)); };
   const S = await load(src("code-editor/search.js", "export const LIMIT", "// ---- end pure"));
   const rx = S.buildRegex("a.b", { cs: false, word: false, re: false });
   ok(S.rangesIn("xA.B a.b axb", rx).length === 2, "literal search escapes regex chars, ignores case");
@@ -97,6 +97,12 @@ const { parseProblems } = await load(part("devtools/parse.js", "// Joins a check
   const ig = E.parsePorcelain("!! dist/\0!! .env\0", "/r", "/r");
   ok(ig.ignored.has("/r/dist") && ig.ignored.has("/r/.env") && !ig.status.size && !ig.dirty.size, "ignored entries are not changes");
   ok(st.status.get("/r/src/a.js") === "M" && st.status.get("/r/new") === "U" && st.status.get("/r/c.js") === "!" && st.dirty.has("/r/src"), "porcelain parse");
+}
+{ // code-editor find view: syntax tokens cut at the matches
+  const F = await load(src("code-editor/file.js", "export function markLine", "// ---- end pure"));
+  const out = F.markLine([["const ", "kw"], ["needle", "var"]], [[0, 6, 9]]);
+  ok(out.map((p) => `${p.text}:${p.hit}`).join("|") === "const :null|nee:0|dle:null", "markLine cuts at a match");
+  ok(F.markLine([["abcdef", null]], [[3, 1, 3]], 2).map((p) => `${p.text}:${p.hit}`).join("|") === "c:3|def:null", "markLine skips the front");
 }
 { // code-editor "Run tests for this file": project root + runner per file type (DRY=1 prints the command)
   const { execFileSync } = await import("node:child_process"), fs = await import("node:fs"), os = await import("node:os");

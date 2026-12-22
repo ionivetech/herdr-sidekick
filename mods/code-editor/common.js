@@ -106,6 +106,11 @@ export function revealInExplorer(path, on = null) {
   run("layout.show", { id: "panel" });
 }
 
+// keys.json "mod:code-editor" commands: whichever copy hears one passes it to the file tab on screen.
+export function askFind(command) {
+  if (command === "find-in-file" || command === "replace-in-file") setShared("code-editor.findfile", { replace: command === "replace-in-file", n: Date.now() });
+}
+
 // Closes the tabs for `path` (or everything under it), except ones with unsaved edits.
 export function closeTabsFor(path) {
   for (const [p, id] of Object.entries(openTabs()))

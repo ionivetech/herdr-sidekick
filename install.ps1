@@ -30,12 +30,15 @@ if (-not (Test-Path $Keys)) {
   New-Item -ItemType Directory -Force $Backup | Out-Null
   Copy-Item $Keys (Join-Path $Backup "keys.json")
   $k = Get-Content $Keys -Raw | ConvertFrom-Json
-  $ours = (Get-Content (Join-Path $Here "extras\keys-windows-linux.json") -Raw | ConvertFrom-Json).global
-  if (-not $k.global) { $k | Add-Member -NotePropertyName global -NotePropertyValue ([pscustomobject]@{}) }
-  foreach ($p in $ours.PSObject.Properties) {
-    $have = $k.global.PSObject.Properties[$p.Name]
-    if ($have -and $have.Value -ne $p.Value) { Write-Host "shortcut $($p.Name) kept as $($have.Value) (Sidekick would use it for $($p.Value))" }
-    elseif (-not $have) { $k.global | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value }
+  $ours = Get-Content (Join-Path $Here "extras\keys-windows-linux.json") -Raw | ConvertFrom-Json
+  foreach ($section in $ours.PSObject.Properties) {
+    if (-not $k.PSObject.Properties[$section.Name]) { $k | Add-Member -NotePropertyName $section.Name -NotePropertyValue ([pscustomobject]@{}) }
+    $mine = $k.($section.Name)
+    foreach ($p in $section.Value.PSObject.Properties) {
+      $have = $mine.PSObject.Properties[$p.Name]
+      if ($have -and $have.Value -ne $p.Value) { Write-Host "shortcut $($p.Name) kept as $($have.Value) (Sidekick would use it for $($p.Value))" }
+      elseif (-not $have) { $mine | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value }
+    }
   }
   # UTF-8 without a BOM, which a JSON reader may refuse
   [IO.File]::WriteAllText($Keys, ($k | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
