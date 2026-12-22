@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, ScrollHandle } from "gpui-base";
 import { exec, theme, window, openOverlay, shared, spaces, layout, watchFolder, run, nextCommand } from "herdr";
-import { msg, baseName, location, icon, openFile, openTabs, dirtyFiles, askFind } from "./common.js";
+import { msg, baseName, location, icon, openFile, openTabs, dirtyFiles, askFile } from "./common.js";
 import { Menu } from "./popups.js";
 import { tilde, ui, palette, mix, listKeys, TYPE, ROW, ICO, shx, unix, keyLabel, keyOf } from "./ui.js";
 import { FindPanel } from "./search.js";
@@ -50,7 +50,7 @@ export class Explorer {
     this.mode = "tree"; this.findP = new FindPanel(this); this.findN = shared("code-editor.find")?.n ?? 0;
     this.ensure(cx);
     // keys.json can bind `"cmd-shift-f": "code-editor.search"`; file tabs ask through shared "code-editor.find"
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "search") { this.openFind(null, cx); cx.notify(); } else if (c === "focus") { this.focusList(); cx.notify(); } else askFind(c); } });
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "search") { this.openFind(null, cx); cx.notify(); } else if (c === "focus") { this.focusList(); cx.notify(); } else askFile(c); } });
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
 

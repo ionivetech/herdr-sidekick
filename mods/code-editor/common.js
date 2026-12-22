@@ -106,9 +106,11 @@ export function revealInExplorer(path, on = null) {
   run("layout.show", { id: "panel" });
 }
 
-// keys.json "mod:code-editor" commands: whichever copy hears one passes it to the file tab on screen.
-export function askFind(command) {
-  if (command === "find-in-file" || command === "replace-in-file") setShared("code-editor.findfile", { replace: command === "replace-in-file", n: Date.now() });
+// keys.json "mod:code-editor" commands: the editor would eat these keys, so whichever copy of this mod
+// hears one passes it to the file tab on screen.
+export const FILE_KEYS = ["find-in-file", "replace-in-file", "outline", "preview"];
+export function askFile(command) {
+  if (FILE_KEYS.includes(command)) setShared("code-editor.key", { command, n: Date.now() });
 }
 
 // Closes the tabs for `path` (or everything under it), except ones with unsaved edits.

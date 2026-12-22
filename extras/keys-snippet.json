@@ -31,7 +31,9 @@
     "cmd-shift-p": "app.palette"
   },
   "mod:code-editor": {
-    "cmd-f": "code-editor.find-in-file",
-    "cmd-g": "code-editor.find-in-file"
+    "cmd-g": "code-editor.find-in-file",
+    "cmd-alt-f": "code-editor.replace-in-file",
+    "cmd-alt-o": "code-editor.outline",
+    "cmd-shift-v": "code-editor.preview"
   }
 }

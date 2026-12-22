@@ -4,7 +4,7 @@ import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrol
 import { readTextFile, writeTextFile, theme, settings, window, notify, shared, spaces, exec, home, watchFolder, nextCommand } from "herdr";
 import { jsonRows } from "./json.js";
 import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, loadBlame, blameEntry } from "./history.js";
-import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer, askFind } from "./common.js";
+import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer, askFile } from "./common.js";
 import { symbolsOf } from "./symbols.js";
 import { buildRegex } from "./search.js";
 import { tokens, langOf as syntaxOf } from "./syntax.js";
@@ -87,9 +87,9 @@ export class FileTab {
     this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState("file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
     this.kb = cx.focus_handle(); this.focusN = 0;
     this.boot(cx);
-    this.findN = shared("code-editor.findfile")?.n ?? 0;
-    cx.timer.every(200, (cx) => { this.checkFocus(); this.checkFindKey(cx); });
-    cx.spawn(async () => { for (;;) askFind(await nextCommand()); });
+    this.keyN = shared("code-editor.key")?.n ?? 0;
+    cx.timer.every(200, (cx) => { this.checkFocus(); this.checkKey(cx); });
+    cx.spawn(async () => { for (;;) askFile(await nextCommand()); });
     cx.timer.every(2500, (cx) => this.poll(cx));
     // Local files: re-read only when the watcher says this file changed, instead of every 2.5 s.
     if (!this.on) cx.spawn(async (cx) => {
@@ -105,18 +105,19 @@ export class FileTab {
     });
   }
 
-  // ⌘F from keys.json lands in any copy of this mod; the file tab on screen opens its find bar.
-  checkFindKey(cx) {
-    const r = shared("code-editor.findfile");
-    if (!r || r.n === this.findN) return;
-    this.findN = r.n;
+  // A keys.json command lands in any copy of this mod; only the file tab on screen acts on it.
+  checkKey(cx) {
+    const r = shared("code-editor.key");
+    if (!r || r.n === this.keyN) return;
+    this.keyN = r.n;
     const shown = spaces().find((s) => s.active)?.tabs?.find((t) => t.active)?.id;
     if (!this.state || (this.id && shown !== this.id)) return;
+    if (r.command === "preview") { if (this.previewable) this.togglePreview(cx); return; }
     if (this.preview && !this.sep) this.preview = false;
-    this.openFind(cx, r.replace);
+    if (r.command === "outline") this.openOutline(cx); else this.openFind(cx, r.command === "replace-in-file");
   }
 
-  // openFile asked for this tab: take the keyboard, so ⌘F and friends work without a click first.
+  // openFile asked for this tab: take the keyboard, so ⌘G and friends work without a click first.
   checkFocus() {
     const r = shared("code-editor.focus");
     if (!r || r.path !== this.path || r.n === this.focusN || this.loading) return;
@@ -225,7 +226,7 @@ export class FileTab {
         .child(Scrollbar.vertical(`json-${this.path}`).absolute().inset_0()));
   }
 
-  // ---- find & replace in file (⌘F / ⌥⌘F): Enter next, ⇧Enter previous, Esc closes ------------
+  // ---- find & replace in file (⌘G / ⌥⌘F): Enter next, ⇧Enter previous, Esc closes ------------
   // Aa: match case, .*: regular expression. Replace all is one undo step (⌘Z brings it back).
   openFind(cx, replace = false) {
     if (!this.state) return;
@@ -654,7 +655,7 @@ export class FileTab {
       .on_key_down((e, cx) => {
         const k = e.keystroke;
         if (k === "cmd-s" || k === "ctrl-s") { this.save(cx); cx.stop_propagation(); }
-        else if (k === "cmd-f" || k === "ctrl-f") { if (this.preview && !this.sep) { this.preview = false; } this.openFind(cx); cx.stop_propagation(); }
+        else if (k === "cmd-g" || k === "ctrl-g") { if (this.preview && !this.sep) { this.preview = false; } this.openFind(cx); cx.stop_propagation(); }
         else if (k === "alt-cmd-f" || k === "cmd-alt-f" || k === "ctrl-h") { if (this.preview && !this.sep) { this.preview = false; } this.openFind(cx, true); cx.stop_propagation(); }
         else if (k === "escape" && this.find) { this.closeFind(cx); cx.stop_propagation(); }
         else if ((k === "cmd-shift-v" || k === "ctrl-shift-v") && this.previewable) { this.togglePreview(cx); cx.stop_propagation(); }
@@ -794,7 +795,7 @@ export class FileTab {
   moreItems() {
     const toSource = () => { if (this.preview && !this.sep) this.preview = false; };
     return [
-        { id: "find", label: "Find in file", icon: "search", hint: `${keyLabel("cmd-f")} · ${keyLabel("cmd-g")}`, disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
+        { id: "find", label: "Find in file", icon: "search", hint: keyLabel("cmd-g"), disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
         { id: "replace", label: "Replace in file", icon: "replace", hint: REPLACE_KEY(), disabled: !this.state || this.readonly, onClick: (cx) => { toSource(); this.openFind(cx, true); } },
         { sep: true },
         { id: "hist", label: "History", icon: "history", on: !!this.histOn, disabled: !this.state || this.auto || this.doc, tip: "Earlier versions: git commits and your own saves", onClick: (cx) => this.toggleHist(cx) },

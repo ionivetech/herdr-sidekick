@@ -51,7 +51,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 - **Panel switch and keys:**
   - Clicking a segment opens that panel; clicking the open one hides the panel.
   - ⌘⇧G/E/R/N/A (Alt+Shift+G/E/R/N/A on Windows and Linux) toggle Git/Explorer/Dev/Notes/API and put the keyboard on that panel's list (`shared("panel.focus")`).
-  - Key hints in the panels come from `keys()`, formatted per platform (`keyLabel`/`keyOf` in `ui.js`): ⇧⌘P on macOS, Ctrl+Shift+P elsewhere. Off macOS the mods treat Ctrl as ⌘ (Ctrl+S saves, Ctrl+F finds).
+  - Key hints in the panels come from `keys()`, formatted per platform (`keyLabel`/`keyOf` in `ui.js`): ⇧⌘P on macOS, Ctrl+Shift+P elsewhere. Off macOS the mods treat Ctrl as ⌘ (Ctrl+S saves, Ctrl+G finds).
   - The palette entries "Open … panel" only open.
   - The open panel is remembered per space.
   - ⤢ "Open in a tab" opens the big tab and hides the panel, so the tab gets the full width.
@@ -131,8 +131,8 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - ⌘⇧G/E/R/N/A → `tabs-graph.panel-*`;
   - ⌥⌘B `layout.toggle:panel`;
   - ⌘1–9 spaces, ⌃1–9 tabs;
-  - under `mod:code-editor` only: ⌘F and ⌘G → `code-editor.find-in-file` (the editor would otherwise swallow ⌘F).
-- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs, plus Ctrl+F and Ctrl+G for find under `mod:code-editor`. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
+  - under `mod:code-editor` only: ⌘G find, ⌥⌘F replace, ⌥⌘O outline, ⌘⇧V preview → `code-editor.*` (the editor would otherwise swallow keys).
+- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs, plus Ctrl+G, Ctrl+H and Ctrl+Shift+V under `mod:code-editor`. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
 
 ## Watch out
 
