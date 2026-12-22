@@ -4,7 +4,9 @@ import { exec, shared, setShared, agents, panes, spaces, notify, run, theme, set
 import { parseDiff, openInEditor, codeLook } from "./diff.js";
 import { hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
 import { langOf, codeColors, pieces, spanOf, BUDGET } from "./syntax.js";
-import { ICON, baseName, fileIcon } from "./lib.js";
+import { ICON, baseName, fileIcon, parseStatus } from "./lib.js";
+import { isSecretFile, friendly } from "./guard.js";
+import { startComment, commentBar } from "./comments.js";
 import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, unix } from "./ui.js";
 
 // Review what an agent changed, like Cursor's "Review changes":
@@ -16,16 +18,24 @@ import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, uni
 
 export const KEY = "git-panel.review"; // { [repoTop]: { base, at, agent } }
 const EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-const msgOf = (r) => (r.stderr || r.stdout || `git exited ${r.code}`).trim().split("\n").slice(-3).join("\n");
+const msgOf = friendly;
 
 // The working tree as a tree object, through a throwaway index (a copy of the real one, so it is fast).
-// Secret-looking untracked files are left out, so no copy of them lands in .git/objects.
-const SNAP = 'cd "$1" || exit 1; g=$(git rev-parse --absolute-git-dir) || exit 1; t=$(mktemp -u "$g/herdr-idx.XXXXXX"); [ -f "$g/index" ] && cp "$g/index" "$t"; GIT_INDEX_FILE="$t" git -c core.fsmonitor=false add -A -- . ":(exclude,glob)**/.env" ":(exclude,glob)**/.env.*" ":(exclude,glob)**/.envrc" ":(exclude,glob)**/.dev.vars" ":(exclude,glob)**/.npmrc" ":(exclude,glob)**/.netrc" ":(exclude,glob)**/.pgpass" ":(exclude,glob)**/id_rsa*" ":(exclude,glob)**/id_ed25519*" ":(exclude,glob)**/id_ecdsa*" ":(exclude,glob)**/*.pem" ":(exclude,glob)**/*.key" ":(exclude,glob)**/*.p12" ":(exclude,glob)**/*.pfx" ":(exclude,glob)**/*.p8" ":(exclude,glob)**/*.jks" ":(exclude,glob)**/*.keystore" ":(exclude,glob)**/*.tfvars" ":(exclude,glob)**/*.tfvars.json" ":(exclude,glob)**/kubeconfig*" ":(exclude,glob)**/*secret*" ":(exclude,glob)**/*credential*" ":(exclude,glob)**/*password*" ":(exclude,glob)**/*token*" >/dev/null 2>&1; GIT_INDEX_FILE="$t" git write-tree; s=$?; rm -f "$t"; exit $s';
+// Files named like secrets (guard.js) are left out, so no copy of them lands in .git/objects; the tab names them.
+const SNAP = 'cd "$1" || exit 1; shift; g=$(git rev-parse --absolute-git-dir) || exit 1; t=$(mktemp -u "$g/herdr-idx.XXXXXX"); [ -f "$g/index" ] && cp "$g/index" "$t"; GIT_INDEX_FILE="$t" git -c core.fsmonitor=false add -A -- . "$@" >/dev/null 2>&1; GIT_INDEX_FILE="$t" git write-tree; s=$?; rm -f "$t"; exit $s';
 // Applies a patch file to a tree, giving the new tree.
 const ONTO = 't=$(mktemp -u); GIT_INDEX_FILE="$t" git read-tree "$1" && GIT_INDEX_FILE="$t" git apply --cached --recount --whitespace=nowarn "$2" && GIT_INDEX_FILE="$t" git write-tree; s=$?; rm -f "$t"; exit $s';
 
-export async function snapshotTree(top) {
-  const r = await shx(["-c", SNAP, "_", top], { timeout: 60000 }).catch(() => null);
+// The changed or new files that stay out of a snapshot; null when git cannot say (then nothing is snapshotted).
+export async function secretChanges(top) {
+  const r = await exec("git", ["-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all"], { cwd: top, timeout: 30000 }).catch(() => null);
+  return r?.code === 0 ? parseStatus(r.stdout).files.map((f) => f.path).filter(isSecretFile) : null;
+}
+
+export async function snapshotTree(top, hidden) {
+  hidden ??= await secretChanges(top);
+  if (!hidden) return null;
+  const r = await shx(["-c", SNAP, "_", top, ...hidden.map((p) => `:(exclude,literal)${p}`)], { timeout: 60000 }).catch(() => null);
   return r?.code === 0 ? r.stdout.trim() : null;
 }
 const reviews = () => shared(KEY) ?? {};
@@ -101,7 +111,7 @@ export function splitFiles(text) {
 
 export class ReviewTab {
   init(cx, p) {
-    this.root = p.review.root; this.files = null; this.busy = null; this.note = null; this.confirm = null; this.limit = 3000;
+    this.root = p.review.root; this.hidden = []; this.noteBox = null; this.files = null; this.busy = null; this.note = null; this.confirm = null; this.limit = 3000;
     this.kb = cx.focus_handle(); this.list = { sel: null }; this.selPath = null; this.scroll = ScrollHandle.new(); this.st = splitState("review", 300);
     this.done = []; // [{ path, how: "accepted" | "reverted" }] files settled as a whole this session, listed under the files
     cx.spawn(async (cx) => { await this.load(); cx.notify(); });
@@ -119,11 +129,14 @@ export class ReviewTab {
     const b = pending(this.root); // a finished review still holds its baseline: what was accepted stays accepted
     let base = b?.base;
     if (!base) { const h = await this.git(["rev-parse", "HEAD^{tree}"]).catch(() => null); base = h?.code === 0 ? h.stdout.trim() : EMPTY; }
-    const cur = await snapshotTree(this.root);
+    const hidden = (await secretChanges(this.root)) ?? [];
+    const sameHidden = hidden.join("\0") === this.hidden.join("\0");
+    this.hidden = hidden;
+    const cur = await snapshotTree(this.root, hidden);
     if (!cur) { this.note = "Could not read the working tree (is this still a git repo?)"; this.files = []; return true; }
     const r = await this.git(["-c", "core.quotepath=false", "diff", "--no-color", "--no-renames", "--binary", "-U3", base, cur]);
     if (r.code !== 0) { this.note = msgOf(r); this.files = []; return true; }
-    if (r.stdout === this.raw && this.base === base) return false;
+    if (r.stdout === this.raw && this.base === base && sameHidden) return false;
     this.raw = r.stdout; this.base = base; this.cur = cur; this.files = splitFiles(r.stdout);
     if (b && !b.done && !this.files.length) setReview(this.root, { ...b, done: true }); // everything accepted or reverted
     return true;
@@ -200,12 +213,16 @@ export class ReviewTab {
       actions: [
         u.iconButton("rv-refresh", "refresh", (cx) => { this.raw = null; cx.spawn(async (cx) => { await this.load(); cx.notify(); }); }, { tip: "Read the files again" }),
         ...(files.length ? [risky("rev-all", "Revert all", "all", (cx) => this.revertAll(cx), "Put every file back as it was at the start (new files are deleted)")] : []),
-        u.button("acc-all", busy ? `${this.busy}…` : "Accept all", (cx) => this.acceptAll(cx), { variant: "primary", size: "sm", loading: busy, disabled: !files.length, tip: "Keep every change and finish this review" }),
+        this.confirm === "accept-all"
+          ? u.confirm("acc-all", "Accept all", true, (v, cx) => { this.confirm = v ? "accept-all" : null; cx.notify(); }, (cx) => this.acceptAll(cx), { tip: "Finish this review and keep every change" })
+          : u.button("acc-all", busy ? `${this.busy}…` : "Accept all", (cx) => { this.confirm = "accept-all"; cx.notify(); }, { variant: "primary", size: "sm", loading: busy, disabled: !files.length, tip: "Keep every change and finish this review (asks first)" }),
       ],
     });
     const top = div().relative().flex_none().mb(6).child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy)));
     const note = (el) => el.when(!!this.note, (e) => e.child(u.banner("danger", this.note, [u.iconButton("rv-note-x", "close", (cx) => { this.note = null; cx.notify(); }, { tip: "Dismiss" })], { id: "rv-note" })));
-    const page = v_flex().id("review").size_full().bg(t.background).text_color(t.foreground).text_size(TYPE.body).child(top).map(note);
+    const hid = this.hidden, left_out = hid.length > 0 && div().flex_none().px(GT).pb(6).whitespace_normal().text_size(TYPE.meta).text_color(t.warning)
+      .child(`${hid.length} changed file${hid.length > 1 ? "s" : ""} not shown (the name looks like a secret): ${hid.slice(0, 6).join(", ")}${hid.length > 6 ? ` and ${hid.length - 6} more` : ""}`);
+    const page = v_flex().id("review").size_full().bg(t.background).text_color(t.foreground).text_size(TYPE.body).child(top).when(!!left_out, (e) => e.child(left_out)).map(note);
     if (this.files === null) return page.child(u.state({ kind: "loading", title: "Reading changes…" }));
     if (!files.length) return page.child(u.state({ icon: "check", title: "Nothing left to review", body: b ? "Every change was accepted or reverted." : "No changes since the last commit." }));
 
@@ -261,6 +278,7 @@ export class ReviewTab {
         out.push(h_flex().flex_none().h(ROW.list).px(GT).gap(8).items_center().bg(look.hunk).text_size(TYPE.meta)
           .child(div().flex_none().font_medium().text_color(t.muted).child(hunkLabel(x)))
           .child(div().flex_1().min_w(0).truncate().font_family(mono).text_color(t.dim).child(x.ctx))
+          .child(u.button(`hc-${fi}-${n}`, "Comment", (cx) => startComment(this, this.root, { path: f.path, from: x.r, to: x.r + Math.max(x.rc - 1, 0), code: x.raw.filter((l) => l[0] === "+").map((l) => l.slice(1)).join("\n") }, cx), { variant: "ghost", size: "sm", tip: "A comment for the agent on this block" }))
           .child(u.button(`hr-${fi}-${n}`, "Revert", (cx) => this.revert(patch, cx), { variant: "ghost", size: "sm", disabled: busy, tip: "Undo only this block in your file" }))
           .child(u.button(`ha-${fi}-${n}`, "Accept", (cx) => this.accept(patch, cx), { variant: "ghost", size: "sm", icon: "check", disabled: busy, tip: "Keep only this block" })));
         continue;
@@ -279,6 +297,7 @@ export class ReviewTab {
     if (shown > this.limit) out.push(h_flex().p(10).child(u.button("more", "Show more", (cx) => { this.limit += 3000; cx.notify(); }, { variant: "ghost", size: "sm" })));
     const right = v_flex().size_full().bg(t.background).on_size_change((z, cx) => { if (Math.abs(z.width - (this.rw ?? 0)) > 40) { this.rw = z.width; cx.notify(); } })
       .child(fileBar).child(v_flex().id("rv-hunks").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(24).children(out));
-    return page.child(div().flex_1().min_h(0).child(u.split("rv-split", this.st, left, right, { min: 220, max: 560 })));
+    const notes = commentBar(this, t, u, this.root);
+    return page.child(div().flex_1().min_h(0).child(u.split("rv-split", this.st, left, right, { min: 220, max: 560 }))).when(!!notes, (e) => e.child(notes));
   }
 }

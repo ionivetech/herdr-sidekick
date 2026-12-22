@@ -8,7 +8,7 @@ import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualLi
 import { theme, props, spaces, panes, focused, exec, readTextFile, run, shared, setShared, settings, notify, window } from "herdr";
 import { tilde, ui, palette, mix, G, GT, TYPE, ROW, RADIUS, ICO, listKeys, splitState, shx, fwd } from "./ui.js";
 import { parseSpec } from "./yaml.js";
-import { newRequest, curlCommand, fromOperation } from "./reqlib.js";
+import { newRequest, curlCommand, fromOperation, sharedStore, migrate, resanitize } from "./reqlib.js";
 import { METHODS, model, params, requestBodies, responses, typeLabel, children, deref, lineOf } from "./model.js";
 
 // JSON text of an example, cut at ~20 KB: YAML aliases can nest a tiny file into billions of nodes.
@@ -71,6 +71,8 @@ export function openTab(file, root, on, sel) {
 
 export default class ApiDocs extends View {
   init(_p, cx) {
+    const store = sharedStore(shared, setShared); // requests an older API Client left in this mod's storage
+    migrate(localStorage, store); resanitize(store);
     const p = props()?.api;
     this.tab = !!p; this.q = ""; this.shut = new Set(["#schemas"]); this.open = new Set(); this.doc = null; this.loading = true;
     this.search = InputState.new({ placeholder: p ? "Filter endpoints and schemas…" : "Filter endpoints…" });
@@ -89,6 +91,11 @@ export default class ApiDocs extends View {
     } else {
       this.files = []; this.root = null; this.on = null; this.file = null; this.key = null;
       cx.timer.every(1500, (cx) => this.follow(cx));
+      // another mod asks for an endpoint: shared("api.find") = { query, n }. An old one is not replayed.
+      const find = shared("api.find");
+      this.findN = find && Date.now() - find.n > 10000 ? find.n : null;
+      cx.timer.every(300, (cx) => this.takeFind(cx));
+      this.takeFind(cx);
       this.follow(cx);
     }
   }
@@ -96,6 +103,12 @@ export default class ApiDocs extends View {
   isShown() {
     const s = spaces().find((x) => x.active), t = s?.tabs?.find((x) => x.active);
     return !!t && t.name === tabName(this.file) && panes().some((p) => p.tab === t.id && p.mod === "api-docs");
+  }
+
+  takeFind(cx) {
+    const f = shared("api.find");
+    if (!f || f.n === this.findN) return;
+    this.findN = f.n; this.q = String(f.query ?? ""); this.ks.sel = null; this.search.set_value(this.q); cx.notify();
   }
 
   // Panel: when the folder you work in changes, look for spec files again.
@@ -180,7 +193,7 @@ export default class ApiDocs extends View {
   // One fixed-height virtual list (hundreds of endpoints); rows carry no handlers, clicks come through on_item_click.
   // The panel lists endpoints only; the big tab also lists the schemas.
   nav(t, u) {
-    const m = this.doc.m, words = this.q.trim().toLowerCase().split(/\s+/).filter(Boolean), rh = this.tab ? ROW.big : ROW.list;
+    const m = this.doc.m, words = this.q.trim().toLowerCase().replace(/:(\w+)/g, "{$1}").split(/\s+/).filter(Boolean), rh = this.tab ? ROW.big : ROW.list;
     const hit = (s) => words.every((w) => s.toLowerCase().includes(w)), open = (k) => !this.shut.has(k) || words.length > 0;
     const rows = [], kf = this.kb.is_focused?.();
     for (const tag of m.tags) {
@@ -302,14 +315,14 @@ export default class ApiDocs extends View {
     const { spec, m } = this.doc, mono = settings().font_family;
     const col = (id) => v_flex().id(id).flex_1().min_w(0).h_full().overflow_y_scrollbar().px(GT).py(GT).text_size(TYPE.body);
     const body = col("api-detail");
-    const actions = h_flex().gap(4).child(u.button("api-open", "Open in file", () => this.openInFile(), { variant: "ghost", size: "sm", icon: "open" }));
+    const actions = h_flex().flex_wrap().gap(4).child(u.button("api-open", "Open in file", () => this.openInFile(), { variant: "ghost", size: "sm", icon: "open" }));
     const op = m.ops.find((x) => x.key === this.sel);
     if (op) actions
       .child(u.button("api-curl", "Copy curl", (cx) => this.copy(curlCommand(this.asRequest(op)), "curl command", cx), { variant: "ghost", size: "sm", icon: "copy", tip: "Placeholders become $variables" }))
       .child(u.button("api-try", "Try it", () => this.openRequests(this.asRequest(op)), { variant: "primary", size: "sm", tip: "Open this endpoint in the API Client and send it" }));
     if (this.sel?.startsWith("schema ")) {
       const name = this.sel.slice(7), s = (m.v2 ? spec.definitions : spec.components?.schemas)?.[name];
-      return body.child(h_flex().gap(10).items_center().child(div().flex_1().font_family(mono).text_size(TYPE.tab).font_semibold().child(name)).child(actions))
+      return body.child(h_flex().flex_wrap().gap(10).items_center().child(div().flex_1().min_w(180).font_family(mono).text_size(TYPE.tab).font_semibold().child(name)).child(actions))
         .when(!!s?.description, (el) => el.child(div().mt(6).text_color(t.muted).whitespace_normal().child(s.description)))
         .child(this.section(t, "Fields")).child(this.schemaBlock(t, u, spec, s, `s:${name}`))
         .when(s?.example != null, (el) => el.child(this.section(t, "Example")).child(this.example(t, u, mono, s.example, "application/json", "ex-s")));
@@ -326,7 +339,8 @@ export default class ApiDocs extends View {
     const codeColor = (c) => (c.startsWith("2") ? t.success : c.startsWith("3") ? t.info : c.startsWith("4") ? t.warning : c.startsWith("5") ? t.danger : t.muted);
     const wide = !!this.wide; // 3 columns: nav | what to send | examples and responses
     const head = [
-      h_flex().gap(10).items_center().child(this.badge(t, o.method)).child(div().flex_1().min_w(0).font_family(mono).text_size(TYPE.tab).font_semibold().whitespace_normal().child(o.path)).child(actions),
+      // narrow (a side panel open): the actions drop to their own line instead of squeezing the path
+      h_flex().flex_wrap().gap(10).items_center().child(this.badge(t, o.method)).child(div().flex_1().min_w(180).font_family(mono).text_size(TYPE.tab).font_semibold().whitespace_normal().child(o.path)).child(actions),
       o.summary ? div().mt(8).text_size(TYPE.title).text_color(t.foreground).child(o.summary) : null,
       h_flex().mt(4).gap(10).items_center().text_size(TYPE.meta).text_color(t.dim).child(o.tag).when(!!o.id, (el) => el.child(div().font_family(mono).child(o.id))).when(o.deprecated, (el) => el.child(u.pill("deprecated", { color: t.warning }))),
       o.op.description ? div().mt(12).text_color(t.muted).whitespace_normal().child(o.op.description) : null,

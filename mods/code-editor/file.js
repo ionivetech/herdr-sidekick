@@ -1,11 +1,11 @@
 import { canTest, runTestsFor } from "./tests.js";
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
-import { readTextFile, writeTextFile, theme, settings, window, notify, shared, spaces, exec, home, watchFolder, nextCommand } from "herdr";
+import { readTextFile, writeTextFile, theme, settings, window, notify, shared, setShared, spaces, exec, appHome, watchFolder, nextCommand } from "herdr";
 import { jsonRows } from "./json.js";
-import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, loadBlame, blameEntry } from "./history.js";
+import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, looksSecret, loadBlame, blameEntry } from "./history.js";
 import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer, askFile } from "./common.js";
-import { symbolsOf } from "./symbols.js";
+import { symbolsOf, routeAt } from "./symbols.js";
 import { buildRegex } from "./search.js";
 import { tokens, langOf as syntaxOf } from "./syntax.js";
 import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
@@ -16,6 +16,7 @@ const DOC = new Set(["docx", "doc", "rtf", "rtfd", "odt", "wordml", "webarchive"
 const PDF = new Set(["pdf"]);
 const TABLE = { csv: ",", tsv: "\t" };
 const BAR = 40; // toolbar / history header height: sm controls with breathing room
+const PRUNE = 'find "$1" -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null; true'; // old preview pictures
 const BIG = 256 * 1024; // above this: no soft wrap by default (wrapping long files is what makes them slow)
 
 // Minimal RFC 4180 reader: quotes, doubled quotes, newlines inside quotes. First `max` rows only.
@@ -65,11 +66,11 @@ export class FileTab {
     this.picture = IMAGE.has(this.ext) && this.ext !== "svg"; // opens as an image, never as text
     this.doc = DOC.has(this.ext); this.pdf = PDF.has(this.ext); this.sep = TABLE[this.ext] ?? null;
     this.json = this.ext === "json"; this.html = this.ext === "html" || this.ext === "htm";
-    this.jOpen = new Set(); this.jShut = new Set(); this.jCache = null; this.htmlShot = null;
+    this.jOpen = new Set(); this.jShut = new Set(); this.jCache = null; this.htmlShot = null; this.imgShot = null;
     this.previewable = this.lang === "markdown" || this.ext === "svg" || !!this.sep || this.json || this.html;
     // Documents open rendered (HTML only on request: it is rendered by Quick Look); a link or search hit that names a line opens the source at that line.
     this.preview = (this.lang === "markdown" || !!this.sep || this.json) && !p.line && !/\/herdr-notes\/scratch\//.test(p.file);
-    this.readonly = !!this.on || this.doc; this.partial = false; this.table = null; this.find = null;
+    this.readonly = !!this.on || this.doc; this.partial = false; this.binary = false; this.table = null; this.find = null;
     this.state = null; this.saved = ""; this.dirty = false; this.wrap = !this.sep; this.lines = 1; this.indent = null;
     this.missing = false; this.diskChanged = false; this.conflict = false; this.error = null; this.loading = true;
     this.width = 900;
@@ -129,7 +130,7 @@ export class FileTab {
   // Reads the file (or makes its preview); also the Retry of the "Can't open" state.
   boot(cx) {
     this.loading = true; this.error = null;
-    cx.spawn(async (cx) => { if (this.pdf) await this.loadPdf(); else if (!this.picture) await this.load(); if (this.html && !this.on && this.preview) await this.snapHtml(); this.loading = false; cx.notify(); if (this.line0) { this.goto(this.line0, this.sel0, cx); this.line0 = null; } if (this.histOn) { await this.loadHist(); cx.notify(); } });
+    cx.spawn(async (cx) => { if (this.pdf) await this.loadPdf(); else if (this.picture) await this.snapImage(); else await this.load(); if (this.html && !this.on && this.preview) await this.snapHtml(); this.loading = false; cx.notify(); if (this.line0) { this.goto(this.line0, this.sel0, cx); this.line0 = null; } if (this.histOn) { await this.loadHist(); cx.notify(); } });
   }
 
   async load() {
@@ -148,6 +149,7 @@ export class FileTab {
       }
     }
     if (text === null) { this.error ??= "Can't open: missing or binary. Try “Open in app”."; return; }
+    if (text.includes("\u0000")) { this.binary = true; this.readonly = true; } // saving binary as text could damage it
     if (text.length > BIG) this.wrap = false;
     if (this.sep) this.table = parseTable(text, this.sep);
     // tsconfig/.vscode JSON allow comments, and a cut-off big file won't parse: open those as source
@@ -171,10 +173,18 @@ export class FileTab {
     });
   }
 
+  // The editor does not report set_value as a change, so everything derived from the text is redone here.
+  adopt(text) {
+    this.lines = (text.match(/\n/g)?.length ?? 0) + 1; this.scan(text);
+    if (this.sep) this.table = parseTable(text, this.sep);
+  }
+
   // A PDF shows its first page as a picture made by Quick Look; the whole file opens in the default app.
   async loadPdf() {
     if (!isMac()) { this.error = "PDF preview needs macOS (Quick Look). Use “Open in app”."; return; }
-    const rel = "cache/code-editor/ql", dir = `${home()}/.config/herdr-app/${rel}`;
+    // image() only loads from the app's folder; a fresh folder each time, so an older same-named page never shows
+    const rel = `cache/code-editor/ql/${Date.now()}`, dir = `${appHome()}/${rel}`;
+    shx(["-c", PRUNE, "_", `${appHome()}/cache/code-editor/ql`]).catch(() => {});
     const r = await shx(["-c", 'mkdir -p "$1" && qlmanage -t -s 1400 -o "$1" "$2" >/dev/null 2>&1; [ -f "$1/$(basename "$2").png" ]', "_", dir, this.path], { timeout: 20000 }).catch(() => null);
     this.thumb = r?.code === 0 ? `${rel}/${this.name}.png` : null;
     if (!this.thumb) this.error = "No preview for this PDF. Use “Open in app”.";
@@ -187,14 +197,24 @@ export class FileTab {
   // HTML is rendered (Quick Look) only once the user asks for the preview
   togglePreview(cx) {
     this.preview = !this.preview; cx.notify();
+    if (this.preview && this.ext === "svg") cx.spawn(async (cx) => { await this.snapImage(); cx.notify(); });
     if (this.preview && this.html && !this.on) cx.spawn(async (cx) => { await this.snapHtml(); cx.notify(); });
+  }
+
+  // image() only loads from the app's folder, so a picture is copied there first (SVG: the saved version).
+  async snapImage() {
+    if (this.on) { this.imgShot = ""; return; }
+    const rel = `cache/code-editor/img/${Date.now()}`, dir = `${appHome()}/${rel}`;
+    shx(["-c", PRUNE, "_", `${appHome()}/cache/code-editor/img`]).catch(() => {});
+    const r = await shx(["-c", 'mkdir -p "$1" && cp "$2" "$1/"', "_", dir, this.path], { timeout: 20000 }).catch(() => null);
+    this.imgShot = r?.code === 0 ? `${rel}/${this.name}` : "";
   }
 
   async snapHtml() {
     if (!isMac()) { this.htmlShot = ""; return; } // shortcut: Quick Look is macOS only; elsewhere "Open in browser" shows it
-    // image() only loads from ~/.config/herdr-app, so snapshots live there; a fresh folder each time avoids a stale cached image
-    const rel = `cache/code-editor/html/${Date.now()}`, dir = `${home()}/.config/herdr-app/${rel}`;
-    shx(["-c", 'find "$1" -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null; true', "_", `${home()}/.config/herdr-app/cache/code-editor/html`]).catch(() => {});
+    // image() only loads from the app's folder, so snapshots live there; a fresh folder each time avoids a stale cached image
+    const rel = `cache/code-editor/html/${Date.now()}`, dir = `${appHome()}/${rel}`;
+    shx(["-c", PRUNE, "_", `${appHome()}/cache/code-editor/html`]).catch(() => {});
     const r = await shx(["-c", 'mkdir -p "$1" && qlmanage -t -s 1600 -o "$1" "$2" >/dev/null 2>&1; [ -f "$1/$(basename "$2").png" ]', "_", dir, this.path], { timeout: 20000 }).catch(() => null);
     this.htmlShot = r?.code === 0 ? `${rel}/${this.name}.png` : "";
   }
@@ -416,7 +436,7 @@ export class FileTab {
     const todo = i == null ? [...this.conflicts].reverse() : [this.conflicts[i]]; // back to front keeps earlier offsets valid
     for (const c of todo) if (c && text.slice(c.at, c.at + 7) === "<<<<<<<") text = text.slice(0, c.at) + pick(c) + text.slice(c.end);
     this.state.set_value(text);
-    this.dirty = text !== this.saved; this.mark(); this.scan(text); this.lines = (text.match(/\n/g)?.length ?? 0) + 1;
+    this.dirty = text !== this.saved; this.mark(); this.adopt(text);
     cx.notify();
   }
 
@@ -493,7 +513,7 @@ export class FileTab {
 
   // ---- outline: symbols by regex (symbols.js), filtered, click jumps to the line ----------------
   openOutline(cx) {
-    if (!this.state) return;
+    if (!this.state || this.partial) return;
     this.outlineOpen = true; this.outIn.set_value(""); this.outIn.focus(); cx.notify();
   }
 
@@ -552,7 +572,7 @@ export class FileTab {
         else {
           if (this.missing) { this.missing = false; changed = true; }
           if (disk !== this.saved) {
-            if (!this.dirty) { this.saved = disk; this.state.set_value(disk); this.diskChanged = false; this.lines = (disk.match(/\n/g)?.length ?? 0) + 1; this.scan(disk); }
+            if (!this.dirty) { this.saved = disk; this.state.set_value(disk); this.diskChanged = false; this.adopt(disk); }
             else this.diskChanged = true;
             changed = true;
           }
@@ -586,7 +606,7 @@ export class FileTab {
       try {
         const disk = await readTextFile(this.path, { on: this.on });
         if (disk !== null) {
-          this.saved = disk; this.state.set_value(disk); this.dirty = false; this.diskChanged = false; this.conflict = false; this.missing = false; this.error = null; this.mark();
+          this.saved = disk; this.state.set_value(disk); this.dirty = false; this.diskChanged = false; this.conflict = false; this.missing = false; this.error = null; this.mark(); this.adopt(disk);
         }
       } catch (e) { this.error = msg(e); }
       cx.notify();
@@ -618,11 +638,11 @@ export class FileTab {
 
   // Puts an old version into the editor (unsaved, so you can still look at it or undo).
   restore(e, cx) {
-    if (!this.state || this.on) return;
+    if (!this.state || this.readonly) return;
     cx.spawn(async (cx) => {
       const text = await versionText(e, this.path, this.on, readTextFile).catch(() => null);
       if (text == null) this.error = "Could not read that version";
-      else { this.state.set_value(text); this.error = null; this.dirty = text !== this.saved; this.mark(); this.scan(text); this.lines = (text.match(/\n/g)?.length ?? 0) + 1; }
+      else { this.state.set_value(text); this.error = null; this.dirty = text !== this.saved; this.mark(); this.adopt(text); }
       cx.notify();
     });
   }
@@ -636,7 +656,7 @@ export class FileTab {
       // Herdr can't hold a closing tab open, so unsaved edits go to local history instead of vanishing
       const kept = await keepText(this.path, this.state.value(), writeTextFile).catch(() => false);
       notify(kept ? { title: `Unsaved edits to ${this.name} kept`, body: "Reopen the file → ⋯ → History to get them back.", level: "warning", timeout: 8000 }
-        : { title: `Unsaved edits to ${this.name} were discarded`, body: "Secret-looking files are never copied to history.", level: "warning", timeout: 8000 });
+        : { title: `Unsaved edits to ${this.name} were discarded`, body: "Files that look secret (by name or content) are never copied to history.", level: "warning", timeout: 8000 });
     }
     setOpen(this.path, undefined); setDirty(this.path, false);
     this.find?.input.release();
@@ -694,10 +714,10 @@ export class FileTab {
       .children(shownParts.flatMap((p, k) => (k ? [chev(), seg(p, skip + k)] : [seg(p, skip + k)])));
     const bar = h_flex().flex_none().h(BAR).pl(GT).pr(8).gap(4).items_center().border_b(1).border_color(u.line).bg(t.surface)
       .child(crumbs)
-      .when(this.readonly && !!this.state, (el) => el.child(u.pill(this.on ? "remote · read-only" : this.doc ? "document · read-only" : this.partial ? "first 1 MB · read-only" : "read-only")))
+      .when(this.readonly && !!this.state, (el) => el.child(u.pill(this.on ? "remote · read-only" : this.doc ? "document · read-only" : this.partial ? "first 1 MB · read-only" : this.binary ? "binary · read-only" : "read-only")))
       .when(this.previewable && !!this.state, (el) => el.child(ghost("preview", this.preview ? "Source" : "Preview", this.preview ? "code" : "eye", (cx) => { this.togglePreview(cx); cx.notify(); }, { active: this.preview, keep: true, tip: (this.preview ? "Edit the source text" : this.sep ? "Show as a table" : "Show the rendered result") + ` (${keyLabel("cmd-shift-v")})` })))
-      .when(!!this.state && !this.sep && !this.json, (el) => el.child(u.popover("outline", ghost("outline-btn", "Outline", "list", () => {}, { active: this.outlineOpen, tip: `Symbols in this file (${keyLabel("cmd-alt-o")})` }),
-        this.outlinePanel(t, u), this.outlineOpen, (v, cx) => { if (v) this.openOutline(cx); else { this.outlineOpen = false; cx.notify(); } })))
+      .when(!!this.state && !this.sep && !this.json && !this.partial, (el) => el.child(u.popover("outline", ghost("outline-btn", "Outline", "list", () => {}, { active: this.outlineOpen, tip: `Symbols in this file (${keyLabel("cmd-alt-o")})` }),
+        this.outlineOpen ? this.outlinePanel(t, u) : div(), this.outlineOpen, (v, cx) => { if (v) this.openOutline(cx); else { this.outlineOpen = false; cx.notify(); } })))
       .when(this.doc || this.pdf || this.html, (el) => el.child(ghost("ext", this.html ? "Open in browser" : "Open in app", "external", () => this.openExternal(), { tip: "Open in the default app for this file type" })))
       .child(u.dropdown("more", "more", this.moreItems(), !!this.moreOpen, (v, cx) => { this.moreOpen = v; cx.notify(); }, { tip: "More: blame, history, wrap, reload, copy path", w: 230 }))
       .when(!this.readonly && !!this.state, (el) => el.child(ghost("save", this.saving ? "Saving…" : "Save", "save", (cx) => this.save(cx), { primary: true, keep: true, disabled: !this.dirty && !this.missing, tip: `Save to disk (${keyLabel("cmd-s")})` })));
@@ -714,7 +734,7 @@ export class FileTab {
         .child(sb(this.auto ? (this.dirty ? "Scratch · saving…" : "Scratch · saved automatically") : this.dirty ? "Unsaved changes" : this.picture ? "Image" : this.thumb ? "PDF" : this.readonly ? "Read-only" : "Saved", this.dirty ? t.warning : t.dim)))
       .when(!!this.state, (el) => el
         .when(this.blameOn, (el) => el.child(this.blameChip(t)))
-        .child(sb(`${this.lines} lines`))
+        .child(sb(`${this.lines} line${this.lines === 1 ? "" : "s"}`))
         .child(sb(this.indent?.tabs ? "Tabs" : `Spaces ${this.indent?.size ?? 2}`))
         // no encoding shown: readTextFile only hands back text, so we don't actually know it
         .child(sb(langName(this.name) ?? LABELS[this.lang] ?? "Plain Text", t.muted)));
@@ -728,7 +748,8 @@ export class FileTab {
       body = this.tableView(t);
     } else if (this.picture || (this.ext === "svg" && this.preview)) {
       body = v_flex().id("picture").flex_1().min_h(0).items_center().justify_center().p(24).overflow_y_scrollbar()
-        .child(image(this.path).max_w_full().max_h_full())
+        .when(!!this.imgShot, (el) => el.child(image(this.imgShot).max_w_full().max_h_full()))
+        .when(this.imgShot === "", (el) => el.child(div().text_color(t.dim).child(this.on ? "No preview for a remote picture." : "Could not load this picture.")))
         .child(div().pt(12).text_size(TYPE.meta).text_color(t.dim).child(this.name));
     } else if (this.json && this.preview && this.state) {
       body = this.jsonView(t, ghost);
@@ -792,15 +813,30 @@ export class FileTab {
       .child(status);
   }
 
+  // The route path quoted on the caret's line, only looked up while the menu is open.
+  route() {
+    if (!this.moreOpen || !this.state) return null;
+    const text = this.state.value(), at = this.state.selected_range().start;
+    const from = text.lastIndexOf("\n", at - 1) + 1, to = text.indexOf("\n", from);
+    return routeAt(text.slice(at ? from : 0, to < 0 ? text.length : to));
+  }
+
+  findInSpecs(query) {
+    setShared("api.find", { query, n: Date.now() });
+    notify({ title: `Find ${query} in API Specs`, body: "Open the API panel to see it.", level: "info", timeout: 4000 });
+  }
+
   moreItems() {
     const toSource = () => { if (this.preview && !this.sep) this.preview = false; };
+    const route = this.route();
     return [
+        ...(route ? [{ id: "specs", label: "Find in API Specs", icon: "search", tip: route, onClick: () => this.findInSpecs(route) }, { sep: true }] : []),
         { id: "find", label: "Find in file", icon: "search", hint: keyLabel("cmd-g"), disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
         { id: "replace", label: "Replace in file", icon: "replace", hint: REPLACE_KEY(), disabled: !this.state || this.readonly, onClick: (cx) => { toSource(); this.openFind(cx, true); } },
         { sep: true },
         { id: "hist", label: "History", icon: "history", on: !!this.histOn, disabled: !this.state || this.auto || this.doc, tip: "Earlier versions: git commits and your own saves", onClick: (cx) => this.toggleHist(cx) },
         { id: "blame", label: "Blame current line", icon: "blame", on: !!this.blameOn, disabled: !this.state || this.readonly || this.auto || this.preview, tip: "Who last changed the line under the cursor, in the status bar", onClick: (cx) => this.toggleBlame(cx) },
-        { id: "outline", label: "Outline", icon: "list", hint: keyLabel("cmd-alt-o"), disabled: !this.state, tip: "Functions, classes, types or headings in this file", onClick: (cx) => this.openOutline(cx) },
+        { id: "outline", label: "Outline", icon: "list", hint: keyLabel("cmd-alt-o"), disabled: !this.state || this.partial, tip: "Functions, classes, types or headings in this file", onClick: (cx) => this.openOutline(cx) },
         { id: "search", label: "Search in project", icon: "search", hint: keyLabel("cmd-shift-f"), onClick: () => { const sel = this.state?.selected_range(), v = sel ? this.state.value().slice(sel.start, sel.end) : ""; searchInExplorer(v.includes("\n") ? "" : v); } },
         { id: "test", label: "Run tests for this file", icon: "play", disabled: !!this.on || !canTest(this.path), tip: this.on ? "Only for files on this machine" : "Runs the tests that cover this file (go test, vitest/jest, rspec, pytest) in a new tab", onClick: () => runTestsFor(this.path) },
         { id: "wrap", label: "Wrap long lines", icon: "wrap", on: !!this.wrap, disabled: !this.state || this.preview, onClick: (cx) => { this.wrap = !this.wrap; this.state.set_soft_wrap(this.wrap); cx.notify(); } },
@@ -853,7 +889,7 @@ export class FileTab {
   }
 
   histPanel(t, u) {
-    const secret = !this.on && isSecret(this.path);
+    const secret = !this.on && (isSecret(this.path) || looksSecret(this.saved));
     const n = this.entries.length, sel = this.hsel;
     if (sel.sel != null && sel.sel >= n) sel.sel = n ? n - 1 : null;
     const open = (e) => openHistoryDiff(e, this.path, this.on, e.oldest ? "current" : "change");
@@ -874,7 +910,7 @@ export class FileTab {
           .child(div().truncate().text_size(TYPE.meta).text_color(t.dim).child(sub)))
         .when(hot, (el) => el
           .child(u.iconButton(`cmp-${id}`, "compare", () => openHistoryDiff(e, this.path, this.on, "current"), { tip: "Compare this version with the file as it is now" }))
-          .child(u.iconButton(`rst-${id}`, "undo", (cx) => this.restore(e, cx), { tip: "Load this version into the editor (not saved until you press Save)", disabled: !!this.on })));
+          .child(u.iconButton(`rst-${id}`, "undo", (cx) => this.restore(e, cx), { tip: "Load this version into the editor (not saved until you press Save)", disabled: this.readonly })));
     });
     const src = (id, label, on, tip, which) => u.button(id, label, (cx) => this.setSource(which, cx), { variant: "ghost", size: "sm", active: on, tip });
     return v_flex().id("hist").track_focus(this.hkb).on_key_down((e, cx) => keys(e, cx)).size_full().bg(t.surface)
@@ -886,7 +922,7 @@ export class FileTab {
       .when(this.histLoading && !rows.length, (el) => el.child(u.state({ kind: "loading" })))
       .when(!rows.length && !this.histLoading, (el) => el.child(u.empty({ icon: "history", title: "No earlier versions",
         body: !this.hGit && !this.hLocal ? "Turn on Git or Local above."
-          : secret ? "Local history is off for files that look secret (.env, keys, tokens). Git history still works."
+          : secret ? "Local history is off for files that look secret (by name or content). Git history still works."
           : "Git: this file has no commits yet. Local: every Save is kept here, so edit and save to start the list." })))
       .when(rows.length > 0, (el) => el.child(v_flex().id("hist-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.hScroll).py(4).gap(1).children(rows)));
   }

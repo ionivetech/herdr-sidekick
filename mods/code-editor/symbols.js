@@ -8,6 +8,7 @@ const RULES = {
     [new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:abstract\\s+)?class\\s+(${ID})`), "class", 1],
     [new RegExp(`^\\s*(?:export\\s+)?(?:declare\\s+)?(?:interface|type|enum)\\s+(${ID})`), "type", 1],
     [new RegExp(`^\\s*(?:export\\s+)?(?:const|let|var)\\s+(${ID})\\s*(?::[^=]+)?=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*(?::[^=]+)?=>|${ID}\\s*=>)`), "function", 1],
+    [new RegExp(`^export\\s+(?:declare\\s+)?(?:const|let|var)\\s+(?!enum\\b)(${ID})`), "variable", 1],
     [new RegExp(`^\\s+(?:(?:public|private|protected|static|async|get|set|readonly|override)\\s+)*\\*?(#?${ID})\\s*\\([^)]*\\)\\s*(?::[^{]*)?\\{\\s*(?:\\}\\s*)?$`), "method", 1],
   ],
   go: [[/^func\s+\([^)]*\)\s*([A-Za-z_]\w*)/, "method", 1], [/^func\s+([A-Za-z_]\w*)/, "function", 1], [/^type\s+([A-Za-z_]\w*)/, "type", 1]],
@@ -56,4 +57,6 @@ export function symbolsOf(text, lang, { maxLines = 20000, max = 2000 } = {}) {
   }
   return out;
 }
+// The first quoted route path on a line ("/users/:id", '/orders'), or null.
+export const routeAt = (line) => /(["'`])(\/[\w\-.:{}*<>][\w\-./:{}*<>]*)\1/.exec(line)?.[2] ?? null;
 // ---- end pure ----

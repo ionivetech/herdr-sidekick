@@ -13,8 +13,11 @@ export const avatar = (s, size = 18) => {
 };
 
 // Palette entries (mod.json) arrive here as tabs-graph.<command>.
-const PANELS = { "panel-graph": "graph", "git-commit": "graph", "git-branch": "graph", "git-compare": "graph", "panel-editor": "editor", "panel-dev": "dev", "dev-task": "dev", "panel-notes": "notes", "notes-add": "notes", "panel-api": "api" };
-const GIT = { "git-stage-all": ["add", "-A"], "git-pull": ["pull", "--ff-only"], "git-push": ["push"], "git-fetch": ["fetch", "--all", "--prune"] };
+const PANELS = { "panel-graph": "graph", "git-commit": "graph", "git-branch": "graph", "git-compare": "graph", "git-stage-all": "graph", "git-push": "graph", "panel-editor": "editor", "panel-dev": "dev", "dev-task": "dev", "panel-notes": "notes", "notes-add": "notes", "panel-api": "api" };
+// Stage all and push go to the Git panel, which asks first and leaves secret-looking files out.
+const GIT = { "git-pull": ["pull", "--ff-only"], "git-fetch": ["fetch", "--all", "--prune"] };
+const why = (r) => { const s = `${r.stderr}\n${r.stdout}`, l = s.split("\n").find((x) => /^(fatal|error):/.test(x)) ?? s.trim().split("\n").pop();
+  return /fast-forward|divergent/i.test(s) ? "Your branch and the remote have diverged: use Pull in the Git panel." : l.replace(/^(fatal|error):\s*/, "").replace(/:\/\/[^/@\s]+@/g, "://***@"); };
 const KEYS = { graph: "graph", editor: "editor", dev: "dev", notes: "notes", api: "api" }; // panel → the tabs-graph.panel-<x> command bound in keys.json
 const panelKey = (id) => (KEYS[id] ? keyOf(`tabs-graph.panel-${KEYS[id]}`) : "");
 const STATUS = { working: "working", blocked: "waiting for you", done: "done" };
@@ -65,7 +68,7 @@ export default class Tabs extends View {
     // palette entries (mod.json "…-open") only open; the keyboard shortcuts (keys.json) toggle
     const only = c.endsWith("-open");
     if (only) c = c.slice(0, -5);
-    const GITCMD = { "git-commit": "commit", "git-branch": "switch-branch", "git-compare": "compare" };
+    const GITCMD = { "git-commit": "commit", "git-branch": "switch-branch", "git-compare": "compare", "git-stage-all": "stage-all", "git-push": "push" };
     if (GITCMD[c]) setShared("git.command", { cmd: GITCMD[c], n: Date.now() }); // the Git panel acts on it
     // panel-* shortcuts toggle: the panel already showing closes
     const root = layout(), panel = find(root, "panel");
@@ -82,7 +85,7 @@ export default class Tabs extends View {
     if (!w?.dir) { notify({ title: "No folder", body: "Open a terminal in a git project first.", level: "warning" }); return; }
     // GIT_TERMINAL_PROMPT=0: a remote asking for a password fails instead of hanging the exec
     unix("env", ["GIT_TERMINAL_PROMPT=0", "git", ...args], { cwd: w.dir, on: w.on, timeout: 120000 })
-      .then((r) => notify(r.code === 0 ? { title: `git ${args[0]} done`, level: "success", timeout: 3000 } : { title: `git ${args[0]} failed`, body: (r.stderr || r.stdout).trim().split("\n").slice(-3).join("\n"), level: "error" }))
+      .then((r) => notify(r.code === 0 ? { title: `git ${args[0]} done`, level: "success", timeout: 3000 } : { title: `git ${args[0]} failed`, body: why(r), level: "error" }))
       .catch((e) => notify({ title: `git ${args[0]} failed`, body: String(e), level: "error" }));
   }
 
@@ -170,7 +173,7 @@ export default class Tabs extends View {
       const probTip = bad(id) ? ` · ${probs.errors} errors, ${probs.warnings} warnings` : "";
       // a segment of the shared segmented control (ui.js tabs): the open panel is the raised pill
       // the open one sits on the sliding pill drawn behind the group (below); each segment reports its width for it
-      return h_flex().id(`panel-${id}`).h(28).when(this.narrow, el => el.w(28)).when(!this.narrow, el => el.px(9)).gap(6).flex_none().items_center().justify_center().rounded(RADIUS.control).tooltip(`${on ? `Hide ${label}` : label}${panelKey(id) ? `  ${panelKey(id)}` : ""}${probTip}`)
+      return h_flex().id(`panel-${id}`).h(28).when(this.narrow, el => bad(id) ? el.px(6) : el.w(28)).when(!this.narrow, el => el.px(9)).gap(6).flex_none().items_center().justify_center().rounded(RADIUS.control).tooltip(`${on ? `Hide ${label}` : label}${panelKey(id) ? `  ${panelKey(id)}` : ""}${probTip}`)
         .text_size(TYPE.body).font_medium().text_color(on ? t.accent : t.muted)
         .when(!on, el => el.hover(s => s.text_color(t.foreground).bg(t.hover))).when(on, el => el.hover(s => s.text_color(t.accent))).on_mouse_down("left", stop)
         .on_size_change((z, cx) => { const w = z.width / (settings().zoom || 1); if (Math.abs((this.segW[id] ?? 0) - w) > 0.5) { this.segW[id] = w; cx.notify(); } })
@@ -202,7 +205,9 @@ export default class Tabs extends View {
         .when(!this.narrow && !!space?.branch, el => el.child(div().max_w(140).truncate().text_color(t.dim).child(space.branch)))
         .child(svg("mods/tabs-graph/icons/chevron-down.svg").size(ICO.inline).text_color(t.dim)))
       .child(div().w(1).h(16).mx(8).flex_none().bg(t.border))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.tabScroll).children(shown.map(item)))
+      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scroll().track_scroll(this.tabScroll)
+        // when the strip gets narrower (panel buttons grow, window resized) the active tab is brought back into view
+        .on_size_change((z, cx) => { if (Math.abs(z.width - (this.stripW ?? 0)) > 1) { this.stripW = z.width; this.shownActive = null; cx.notify(); } }).children(shown.map(item)))
       .child(div().w(6).flex_none())
       .child(tool("tab-new", "mods/notes/icons/plus.svg", keyOf("tab.new") ? `New tab…  (${keyOf("tab.new")}: terminal)` : "New tab…", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .child(div().w(8).flex_none())

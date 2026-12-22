@@ -38,7 +38,7 @@
 //   room         openBig(): ⤢ "Open in a tab" in a panel header; split(): list | detail you can drag or fold
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
-import { home, run, exec, window, settings, keys, setShared, notify } from "herdr";
+import { home, run, exec, window, settings, keys, shared, setShared, notify } from "herdr";
 
 export const G = 14; // the panel's left/right gutter: everything lines up on it
 export const TYPE = { meta: 11, body: 12.5, mono: 12, title: 13, tab: 15, hero: 17 };
@@ -407,6 +407,8 @@ export function maskSecrets(text) {
 }
 // Puts `text` in the space's Notes with the send choice open: nothing reaches an agent without that click.
 export function toAgent(text, space) {
-  setShared("notes.add", { n: Date.now(), space, t: maskSecrets(text).slice(0, 4000), ask: true });
+  const item = { n: Date.now(), space, t: maskSecrets(text).slice(0, 4000), ask: true };
+  // the last ten wait in a queue, so a second one is not lost while Notes is not on screen
+  setShared("notes.add", { ...item, q: [...(shared("notes.add")?.q ?? []).slice(-9), item] });
   notify({ title: "Added to Notes", body: "Open Notes and choose where to send it", level: "info", timeout: 2500 });
 }

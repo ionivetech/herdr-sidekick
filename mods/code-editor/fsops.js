@@ -3,15 +3,15 @@ import { msg } from "./common.js";
 import { shx } from "./ui.js";
 
 // File operations for the explorer's popups. Nothing here overwrites an existing path.
-// The target's nearest existing folder must really be inside the project ("$0"): a symlinked folder can point anywhere.
+// The path's nearest existing folder (source and target alike) must really be inside the project ("$0"): a symlinked folder can point anywhere.
 const inside = (v) => `r=$(cd "$0" && pwd -P) || exit 1; d=$(dirname "${v}"); while [ ! -d "$d" ]; do d=$(dirname "$d"); done; d=$(cd "$d" && pwd -P); case "$d/" in "$r"/*) ;; *) echo "Not done: that path leads outside the project (through a symlink)." >&2; exit 1;; esac; `;
 export const SH = {
   newFile: inside("$1") + '[ ! -e "$1" ] && mkdir -p "$(dirname "$1")" && : > "$1"',
   newDir: inside("$1") + '[ ! -e "$1" ] && mkdir -p "$1"',
   // "$1" -ef "$2": a case-only rename (foo → Foo) on a case-insensitive disk is the same file, not a clash
-  move: inside("$2") + '[ -e "$1" ] && { [ ! -e "$2" ] || [ "$1" -ef "$2" ]; } && mkdir -p "$(dirname "$2")" && mv -- "$1" "$2"',
-  trash: 't="$HOME/.Trash/$(basename "$1")"; [ -e "$t" ] && t="$t.$(date +%s)"; mv -- "$1" "$t"',
-  remove: 'rm -r -- "$1"',
+  move: inside("$1") + inside("$2") + '[ -e "$1" ] && { [ ! -e "$2" ] || [ "$1" -ef "$2" ]; } && mkdir -p "$(dirname "$2")" && mv -- "$1" "$2"',
+  trash: inside("$1") + 't="$HOME/.Trash/$(basename "$1")"; [ -e "$t" ] && t="$t.$(date +%s)"; mv -- "$1" "$t"',
+  remove: inside("$1") + 'rm -r -- "$1"',
 };
 
 // A user-typed path under the project root; never absolute, never with ".." (split on \ too: Windows reads it as a separator).

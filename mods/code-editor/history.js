@@ -1,13 +1,23 @@
-import { exec, home, run, shared, panes } from "herdr";
+import { exec, home, run, shared, panes, readTextFile } from "herdr";
 import { shx } from "./ui.js";
 
 // File history for the editor: git commits that touched the file + your own saved versions
 // ("local history", kept per file under ~/.local/share/herdr-code-editor, newest 100).
-// Secret-looking files (.env, keys, tokens…) are never copied there.
+// Secret-looking files (by name: .env, keys…; or by content) are never copied there.
 // Opening an entry shows a read-only diff in the git-panel mod's diff tab.
 
 const SECRET = /(^|[\\/])(\.env(\..*)?|\.npmrc|\.netrc|\.pgpass|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|p12|pfx|jks|keystore)|[^\\/]*(secret|credential|password|token)[^\\/]*|\.envrc|\.dev\.vars|[^\\/]*\.tfvars(\.json)?|kubeconfig[^\\/]*|[^\\/]*\.p8|service-account[^\\/]*\.json)$/i;
 export const isSecret = (p) => SECRET.test(p);
+// shortcut: known token shapes and `password: value` pairs; an unquoted word-only value slips through. A real scanner if that matters.
+const SECRET_TEXT = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\b(AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bxox[abprs]-[\w-]{10,}|\bsk-[\w-]{20,}|\bAIza[\w-]{35}/,
+  /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]*:[^\s/@"'`$<{]{3,}@/i, // user:password@host
+  // key = "literal with a digit or symbol"  |  key: unquoted_value_with_a_digit (to the end of the line)
+  /(password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[\w-]*["']?[ \t]*(:=|[:=])[ \t]*(["'`](?![$<{])(?=[^\s"'`]*[0-9!@#%^&*+=])[^\s"'`]{6,}["'`]|(?![$<{])(?=[\w\/+=!@#%^&*-]*\d)[\w\/+=!@#%^&*-]{8,}[ \t\r]*$)/im,
+];
+export const looksSecret = (text) => SECRET_TEXT.some((rx) => rx.test(text));
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // git's empty tree (SHA-1 repos)
 const baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
 const dirName = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
@@ -27,18 +37,22 @@ export const clock = (t) => new Date(t).toLocaleString([], { month: "short", day
 // Keeps a copy of the file as it is now, unless it equals the newest copy. Never throws.
 export async function snapshot(path) {
   if (isSecret(path)) return;
-  const script = 'umask 077; d="$1"; f="$2"; mkdir -p "$d" || exit 0; l=$(ls -1 "$d" | sort | tail -n 1); [ -n "$l" ] && cmp -s "$f" "$d/$l" && exit 0; cp "$f" "$d/$(date +%s).snap"; ls -1 "$d" | sort -r | tail -n +101 | while IFS= read -r x; do rm -- "$d/$x"; done';
+  const now = await readTextFile(path).catch(() => null); // null: missing, binary or too big to check
+  if (now === null || looksSecret(now)) return;
+  const script = 'umask 077; d="$1"; f="$2"; mkdir -p "$d" || exit 0; l=$(ls -1 "$d" | sort | tail -n 1); [ -n "$l" ] && cmp -s "$f" "$d/$l" && exit 0; n=$(date +%s); while [ -e "$d/$n.snap" ]; do n=$((n+1)); done; cp "$f" "$d/$n.snap"; ls -1 "$d" | sort -r | tail -n +101 | while IFS= read -r x; do rm -- "$d/$x"; done';
   await shx(["-c", script, "sh", histDir(path), path]).catch(() => {});
 }
 
 // Keeps unsaved editor text as a local-history version (a closed tab can't be stopped, so its edits land here).
 // Returns false for secret-looking files, which are never copied.
 export async function keepText(path, text, write) {
-  if (isSecret(path)) return false;
+  if (isSecret(path) || looksSecret(text)) return false;
   const d = histDir(path);
   await shx(["-c", 'umask 077; mkdir -p "$1"', "sh", d]).catch(() => {});
-  await write(`${d}/${Math.floor(Date.now() / 1000)}.snap`, text, null);
-  return true;
+  // a name already taken (a save in the same second) must not lose the edits: take the next second
+  for (let n = Math.floor(Date.now() / 1000), i = 0; ; i++) {
+    try { await write(`${d}/${n + i}.snap`, text, null); return true; } catch (e) { if (i > 4) throw e; }
+  }
 }
 
 // Newest first; `prev` is the next older copy (for "what did this save change").

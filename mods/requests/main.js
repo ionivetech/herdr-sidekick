@@ -2,24 +2,27 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { theme, props, spaces, panes, focused, readTextFile, writeTextFile, home, run, shared, setShared, settings, notify, nextCommand } from "herdr";
 import { tilde, ui, palette, mix, GT, TYPE, ROW, RADIUS, ICO, splitState, shx, unix, keyOf, fwd } from "./ui.js";
-import { METHODS, newRequest, envPairs, resolve, curlConfig, curlCommand, redact, parseResponse, parseCurl, toRows, fromRows, pathNames, lines, SEND } from "./lib.js";
+import { METHODS, newRequest, envPairs, resolve, curlConfig, curlCommand, redact, redactUrl, resanitize, sharedStore, migrate, isBlank, isLocal, assertions, exportCollection, importCollection, parseResponse, parseCurl, toRows, fromRows, pathNames, lines, SEND } from "./lib.js";
 
 // API Client: a Bruno-like HTTP client in a tab, opened from the API panel ("API Client" / "Try it"),
 // a port in Dev, or the command palette. Requests are saved per project folder.
-//   strip  Overview (everything saved) · Environments (.env keys) · one tab per open request · +
-//   left   method + URL (a pasted curl command is taken apart), Params / Body / Headers / Auth / Vars / Docs / Settings / History
-//   right  the response
-// {{name}} comes from the request's Vars, then from the picked .env file. Secrets typed as plain text stay in
-// memory only (lib.redact); response bodies are never saved. Runs on this computer only.
+//   strip  Overview (everything saved: search, folders, import/export) · Environments (.env keys) · one tab per open request · +
+//   left   method + URL (a pasted curl command is taken apart), Params / Body / Headers / Auth / Vars / Tests / Docs / Settings / History
+//   right  the response, with the Tests results
+// {{name}} comes from the request's Vars, then from its .env file (its own pick, else the one shared with the Dev panel,
+// shared("env.selected")). Secrets typed as plain text stay in memory only (lib.redact); response bodies are never saved.
+// Runs on this computer only.
 
 const ICON = (n) => `mods/requests/icons/${n}.svg`;
 const DIR = () => `${home()}/.cache/herdr-requests`;
-const AREAS = [["params", "Params"], ["body", "Body"], ["headers", "Headers"], ["auth", "Auth"], ["vars", "Vars"], ["docs", "Docs"], ["settings", "Settings"], ["history", "History"]];
-const TABLES = ["params", "headers", "vars"];
+const AREAS = [["params", "Params"], ["body", "Body"], ["headers", "Headers"], ["auth", "Auth"], ["vars", "Vars"], ["tests", "Tests"], ["docs", "Docs"], ["settings", "Settings"], ["history", "History"]];
+const TABLES = ["params", "headers", "vars"], TEXTS = ["body", "docs", "tests"]; // areas the textarea edits
+const COLLECTION = "api-collection.json", NARROW = 1000; // px: below this the two columns don't fit
 const HINT = { params: "Query parameters, added to the URL.", headers: "Sent with the request.", vars: "Values for {{name}} in this request only; they win over .env." };
 const NAME_W = 200, TAB_MAX = 200, ROWS = 30, PATHS = 8; // table rows and path values with their own inputs; longer lists use Bulk Edit
 const stamp = (at) => { const d = new Date(at), p = (n) => String(n).padStart(2, "0"); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-const json = (k, or) => { try { return JSON.parse(localStorage.getItem(k) ?? "null") ?? or; } catch { return or; } };
+const store = sharedStore(shared, setShared); // every saved request, redacted; see lib.sharedStore
+const json = (k, or) => { try { return JSON.parse(store.getItem(k) ?? "null") ?? or; } catch { return or; } };
 
 function folder() {
   const s = spaces().find((x) => x.active);
@@ -37,11 +40,16 @@ export default class Client extends View {
   init(_p, cx) {
     const p = props()?.requests ?? {};
     this.ctx = cx; this.area = "params"; this.resTab = "body"; this.busy = null; this.res = new Map(); this.err = new Map(); this.envFiles = []; this.env = {};
+    migrate(localStorage, store); resanitize(store); // older data moves over and goes through today's redaction
+    this.drafts = new Set(); this.refused = new Set(); this.warn = null; this.overwrite = null; this.wiping = false; this.q = "";
     this.mem = new Map(); this.list = []; this.openIds = []; this.view = "overview"; this.rows = []; this.pathShown = []; this.bulk = false;
     this.makePool();
     this.split = splitState("api-client", 640);
     this.url = InputState.new({ placeholder: "Enter URL or paste a cURL command" });
     this.name = InputState.new({ placeholder: "Name" });
+    this.folderBox = InputState.new({ placeholder: "Folder" });
+    this.search = InputState.new({ placeholder: "Search name, URL, method or folder" });
+    this.search.on("change", (_e, cx) => { this.q = this.search.value(); cx.notify(); });
     this.text = TextareaState.new({ rows: 14 });
     this.timeout = InputState.new({ placeholder: "30" });
     this.token = InputState.new({ placeholder: "{{TOKEN}}" });
@@ -50,13 +58,19 @@ export default class Client extends View {
     const bind = (state, set) => state.on("change", (_e, cx) => { if (this.filling || !this.req) return; set(state.value(), cx); cx.notify(); });
     bind(this.url, (v) => {
       const pasted = parseCurl(v);
-      if (pasted) { Object.assign(this.req, pasted, { auth: { ...this.req.auth, ...pasted.auth } }); this.save(); this.fill(); return; }
+      if (pasted) {
+        const { warnings, auth, settings: set, ...fields } = pasted;
+        Object.assign(this.req, fields, { auth: { ...this.req.auth, ...auth }, settings: { ...this.req.settings, ...set } });
+        this.warn = warnings.length ? { id: this.req.id, text: `Pasted curl: ${warnings.join(" · ")}` } : null;
+        this.save(); this.fill(); return;
+      }
       this.req.url = v; this.save();
       if (pathNames(v).slice(0, PATHS).join() !== this.pathShown.join()) { this.filling = true; this.buildPath(); this.filling = false; }
     });
     bind(this.name, (v) => { this.req.name = v; this.save(); });
+    bind(this.folderBox, (v) => { this.req.folder = v; this.save(); });
     // only the areas the textarea really edits: a late event must never blank params or auth
-    bind(this.text, (v) => { if (this.area === "body" || this.area === "docs" || (this.bulk && TABLES.includes(this.area))) { this.req[this.area] = v; this.save(); } });
+    bind(this.text, (v) => { if (TEXTS.includes(this.area) || (this.bulk && TABLES.includes(this.area))) { this.req[this.area] = v; this.save(); } });
     bind(this.timeout, (v) => { this.req.settings.timeout = +v || 30; this.save(); });
     bind(this.token, (v) => { this.req.auth.token = v; this.save(); });
     bind(this.user, (v) => { this.req.auth.user = v; this.save(); });
@@ -75,27 +89,26 @@ export default class Client extends View {
 
   // ---- storage: every write reads the disk first, so two tabs never wipe each other ----------------
   disk() { return json(this.key, []).map(newRequest); }
-  write(list) { localStorage.setItem(this.key, JSON.stringify(list.slice(0, 200))); this.rev = Date.now(); setShared("requests.rev", this.rev); this.refresh(); }
+  write(list) { store.setItem(this.key, JSON.stringify(list.slice(0, 200))); this.rev = Date.now(); setShared("requests.rev", this.rev); this.refresh(); }
   // what was typed here (secrets included) wins over the redacted copy on disk
-  refresh() { this.list = this.disk().map((r) => this.mem.get(r.id) ?? r); this.openIds = this.openIds.filter((id) => this.list.some((r) => r.id === id)); }
+  refresh() { this.list = [...this.disk().map((r) => this.mem.get(r.id) ?? r), ...[...this.drafts].map((id) => this.mem.get(id))]; this.openIds = this.openIds.filter((id) => this.list.some((r) => r.id === id)); }
   save(req = this.req) {
     if (!req) return;
     this.mem.set(req.id, req);
+    if (this.drafts.has(req.id)) { if (isBlank(req)) return this.refresh(); this.drafts.delete(req.id); } // an untouched “Untitled” is never written
     const list = this.disk(), at = list.findIndex((r) => r.id === req.id), kept = redact(req);
     if (at < 0) list.unshift(kept); else list[at] = kept;
     this.write(list);
   }
-  remember() { localStorage.setItem(`${this.key}:open`, JSON.stringify({ ids: this.openIds, view: this.view, area: this.area })); }
+  remember() { store.setItem(`${this.key}:open`, JSON.stringify({ ids: this.openIds, view: this.view, area: this.area })); }
   get req() { return this.list.find((r) => r.id === this.view) ?? null; }
 
   async openRoot(root) {
-    this.root = root; this.key = `requests.v1:${root}`; this.mem = new Map();
-    const stored = json(this.key, []);
-    if (stored.some((r) => !r.id)) localStorage.setItem(this.key, JSON.stringify(stored.map(newRequest)));
+    this.root = root; this.key = `requests.v1:${root}`; this.mem = new Map(); this.drafts = new Set(); this.overwrite = null; this.wiping = false;
     const o = json(`${this.key}:open`, {});
     this.openIds = o.ids ?? []; this.area = o.area ?? "params";
     this.refresh();
-    this.envName = localStorage.getItem(`${this.key}:env`) ?? "";
+    this.envName = shared("env.selected")?.[root] ?? store.getItem(`${this.key}:env`) ?? "";
     await this.loadEnv();
     this.show(o.view === "env" || this.openIds.includes(o.view) ? o.view : "overview");
   }
@@ -111,13 +124,53 @@ export default class Client extends View {
     if (!at) { this.save(req); at = req; }
     this.show(at.id);
   }
-  add(over) { const r = newRequest(over ?? { name: "Untitled" }); this.save(r); this.show(r.id); }
+  add() { const r = newRequest({ name: "Untitled" }); this.drafts.add(r.id); this.save(r); this.show(r.id); }
+  duplicate(r) { const c = newRequest({ ...JSON.parse(JSON.stringify(r)), id: "", name: `${r.name || "Untitled"} copy`, history: [] }); this.save(c); this.show(c.id); }
   closeTab(id) {
     const at = this.openIds.indexOf(id);
     this.openIds.splice(at, 1);
+    if (this.drafts.delete(id)) { this.mem.delete(id); this.refresh(); }
     if (this.view === id) this.show(this.openIds[Math.max(0, at - 1)] ?? "overview"); else this.remember();
   }
-  remove(id) { this.mem.delete(id); this.write(this.disk().filter((r) => r.id !== id)); this.show(this.view === id ? "overview" : this.view); }
+  remove(id) { this.mem.delete(id); this.drafts.delete(id); this.write(this.disk().filter((r) => r.id !== id)); this.show(this.view === id ? "overview" : this.view); }
+
+  // ---- the collection as a file in the repo, and forgetting everything ----------------------------
+  exportFile(cx) {
+    cx.spawn(async (cx) => {
+      const file = `${this.root}/${COLLECTION}`, text = exportCollection(this.list.filter((r) => !this.drafts.has(r.id)));
+      try {
+        const old = await readTextFile(file);
+        if (old !== null && old !== text) this.overwrite = { old, text }; // asked first, never silently
+        else await this.writeCollection(text, old);
+      } catch (e) { notify({ title: "Not exported", body: String(e?.message ?? e), level: "error" }); }
+      cx.notify();
+    });
+  }
+  async writeCollection(text, old) {
+    this.overwrite = null;
+    if (old !== text) await writeTextFile(`${this.root}/${COLLECTION}`, text, old);
+    notify({ title: "Exported", body: `${COLLECTION}: secrets are {{variables}}. Look it over before you commit it.`, level: "success", timeout: 4000 });
+  }
+  importFile(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const text = await readTextFile(`${this.root}/${COLLECTION}`);
+        if (text === null) throw new Error(`No ${COLLECTION} in this folder.`);
+        const mine = this.disk(), { add, same, bad } = importCollection(text, mine);
+        if (mine.length + add.length > 200) throw new Error("That would be more than 200 saved requests.");
+        this.write([...mine, ...add.map((r) => redact(r))]);
+        notify({ title: `Imported ${add.length}`, body: [same && `${same} already here`, bad && `${bad} unreadable`].filter(Boolean).join(" · ") || COLLECTION, level: "info", timeout: 3000 });
+      } catch (e) { notify({ title: "Not imported", body: String(e?.message ?? e), level: "error" }); }
+      cx.notify();
+    });
+  }
+  wipe() {
+    setShared("requests.store", {});
+    this.mem.clear(); this.drafts.clear(); this.res.clear(); this.err.clear(); this.openIds = []; this.wiping = false;
+    setShared("requests.open", { n: 0 });
+    this.write([]); this.show("overview");
+    notify({ title: "Deleted", body: "Every saved API request on this computer", level: "info", timeout: 2500 });
+  }
 
   isShown() {
     const t = spaces().find((x) => x.active)?.tabs?.find((x) => x.active);
@@ -127,6 +180,11 @@ export default class Client extends View {
     let changed = false;
     const rev = shared("requests.rev");
     if (this.key && rev !== this.rev) { this.rev = rev; this.refresh(); changed = true; }
+    const picked = shared("env.selected")?.[this.root];
+    if (picked && picked !== this.envName && this.envFiles.includes(picked)) { // picked in the Dev panel
+      this.envName = picked;
+      cx.spawn(async (cx) => { await this.readEnv(); cx.notify(); });
+    }
     if (!this.key || !this.isShown()) return changed;
     const k = shared("requests.key");
     if (k && k.n !== this.keyN) { this.keyN = k.n; this.command(k.command, cx); changed = true; }
@@ -186,8 +244,8 @@ export default class Client extends View {
   fill() {
     const r = this.req, was = this.filling;
     this.filling = true;
-    this.url.set_value(r?.url ?? ""); this.name.set_value(r?.name ?? "");
-    this.text.set_value(r && (this.area === "body" || this.area === "docs" || (this.bulk && TABLES.includes(this.area))) ? r[this.area] : "");
+    this.url.set_value(r?.url ?? ""); this.name.set_value(r?.name ?? ""); this.folderBox.set_value(r?.folder ?? "");
+    this.text.set_value(r && (TEXTS.includes(this.area) || (this.bulk && TABLES.includes(this.area))) ? r[this.area] : "");
     this.timeout.set_value(String(r?.settings.timeout ?? 30));
     this.token.set_value(r?.auth.token ?? ""); this.user.set_value(r?.auth.user ?? ""); this.pass.set_value(r?.auth.pass ?? "");
     this.rows = [];
@@ -206,35 +264,41 @@ export default class Client extends View {
     if (!this.envFiles.includes(this.envName)) this.envName = this.envFiles[0] ?? "";
     await this.readEnv();
   }
-  async readEnv() {
-    const text = this.envName ? await readTextFile(`${this.root}/${this.envName}`).catch(() => null) : null;
-    this.env = Object.fromEntries(envPairs(text).map((p) => [p.key, p.value]));
+  async envOf(name) {
+    const text = name ? await readTextFile(`${this.root}/${name}`).catch(() => null) : null;
+    return text === null ? null : Object.fromEntries(envPairs(text).map((p) => [p.key, p.value]));
   }
+  async readEnv() { this.env = (await this.envOf(this.envName)) ?? {}; }
+  // the folder's choice, shared with the Dev panel
   pickEnv(name, cx) {
-    this.envName = name; localStorage.setItem(`${this.key}:env`, name);
+    this.envName = name; setShared("env.selected", { ...(shared("env.selected") ?? {}), [this.root]: name });
     cx.spawn(async (cx) => { await this.readEnv(); cx.notify(); });
   }
 
   send(cx) {
     const sent = this.req;
     if (!sent || this.busy) return;
-    this.busy = sent.id; this.res.delete(sent.id); this.err.delete(sent.id);
+    this.busy = sent.id; this.res.delete(sent.id); this.err.delete(sent.id); this.refused.delete(sent.id);
     cx.spawn(async (cx) => {
       try {
-        await this.readEnv(); // the file may have changed since it was picked
-        const { req, missing } = resolve(sent, this.env);
-        if (missing.length) throw new Error(`No value for: ${missing.join(", ")} (Vars, Params or ${this.envName || "a .env file"})`);
+        const name = sent.env || this.envName, env = await this.envOf(name); // read now: the file may have changed
+        // never fall back to another environment than the one this request names
+        if (sent.env && !env) throw new Error(`${sent.env} is not in this folder. Pick another environment for this request.`);
+        const { req, missing } = resolve(sent, env ?? {});
+        if (missing.length) throw new Error(`No value for: ${missing.join(", ")} (Vars, Params or ${name || "a .env file"})`);
         const config = curlConfig(req), file = `${DIR()}/${Date.now()}-${Math.floor(Math.random() * 1e9)}.cfg`;
         // the folder is private, so the file holding the token is too
         const made = await shx(["-c", 'umask 077; mkdir -p "$1" && chmod 700 "$1"', "_", DIR()]);
         if (made.code !== 0) throw new Error("Could not create the private folder for the request.");
         await writeTextFile(file, config, null);
         const r = await shx(["-c", SEND, "_", file], { timeout: (sent.settings.timeout + 15) * 1000 });
+        if (r.code === 7 && isLocal(req.url)) this.refused.add(sent.id);
         if (r.code !== 0) throw new Error((r.stderr || `curl exited ${r.code}`).trim().slice(0, 300));
         const res = parseResponse(r.stdout);
+        res.checks = assertions(req.tests, res);
         this.res.set(sent.id, res);
-        sent.history = [{ at: Date.now(), code: res.code, ms: res.ms, method: sent.method, url: redact(sent).url }, ...sent.history].slice(0, 20);
-        this.save(sent);
+        sent.history = [{ at: Date.now(), code: res.code, ms: res.ms, method: sent.method, url: redactUrl(sent.url) }, ...sent.history].slice(0, 20);
+        if (this.disk().some((x) => x.id === sent.id)) this.save(sent); // not if it was deleted meanwhile
       } catch (e) { this.err.set(sent.id, String(e?.message ?? e)); }
       this.busy = null; cx.notify();
     });
@@ -275,17 +339,32 @@ export default class Client extends View {
   }
 
   overview(t, u) {
-    const rows = this.list.map((r) => u.sel(h_flex().id(`ov-${r.id}`).h(ROW.big).px(GT - 6).gap(10).items_center().cursor_pointer().hover((x) => x.bg(u.rowSel)), false)
+    const words = this.q.trim().toLowerCase().split(/\s+/).filter(Boolean), saved = this.list.filter((r) => !this.drafts.has(r.id));
+    const found = saved.filter((r) => words.every((w) => `${r.method} ${r.name} ${r.url} ${r.folder}`.toLowerCase().includes(w)));
+    const folders = [...new Set(found.map((r) => r.folder.trim()))].sort(); // "" (no folder) first
+    const row = (r) => u.sel(h_flex().id(`ov-${r.id}`).h(ROW.big).px(GT - 6).gap(10).items_center().cursor_pointer().hover((x) => x.bg(u.rowSel)), false)
       .on_click((_e, cx) => { this.show(r.id); cx.notify(); })
       .child(this.method(t, r.method, 56))
       .child(div().flex_none().max_w("35%").truncate().child(r.name || "Untitled"))
       .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(r.url))
-      .child(u.iconButton(`rm-${r.id}`, "trash", (cx) => { cx.stop_propagation?.(); this.deleting = r.id; cx.notify(); }, { tip: "Delete" }))
-      .when(this.deleting === r.id, (el) => el.child(u.confirm(`rmy-${r.id}`, "Delete", true, () => { this.deleting = null; }, (cx) => { this.remove(r.id); cx.notify(); }))));
+      .child(u.iconButton(`dup-${r.id}`, "copy", (cx) => { this.duplicate(r); cx.notify(); }, { tip: "Duplicate" }))
+      .child(u.iconButton(`rm-${r.id}`, "trash", (cx) => { this.deleting = r.id; cx.notify(); }, { tip: "Delete" }))
+      .when(this.deleting === r.id, (el) => el.child(u.confirm(`rmy-${r.id}`, "Delete", true, () => { this.deleting = null; }, (cx) => { this.remove(r.id); cx.notify(); })));
+    const rows = folders.flatMap((f) => [...(f ? [u.section(f, { id: `fold-${f}`, count: found.filter((r) => r.folder.trim() === f).length })] : []), ...found.filter((r) => r.folder.trim() === f).map(row)]);
+    const small = (id, label, onClick, tip) => u.button(id, label, onClick, { size: "sm", variant: "ghost", tip });
     return v_flex().flex_1().min_h(0)
       .child(u.header({ id: "ov-hdr", title: "API Client", subtitle: tilde(this.root) || "No folder", actions: [u.button("ov-new", "New", (cx) => { this.add(); cx.notify(); }, { size: "sm", variant: "primary" })] }))
+      .child(h_flex().flex_none().flex_wrap().px(GT).pb(8).gap(8).items_center()
+        .child(div().flex_1().min_w(200).child(u.field(Input, this.search, { h: 28 })))
+        .child(small("ov-import", "Import", (cx) => this.importFile(cx), `Add the requests in ${COLLECTION} of this folder`))
+        .child(small("ov-export", "Export", (cx) => this.exportFile(cx), `Write ${COLLECTION} in this folder, secrets as {{variables}}`))
+        .child(u.confirm("ov-wipe", "Delete all local API data", this.wiping, (v, cx) => { this.wiping = v; cx.notify(); }, (cx) => { this.wipe(); cx.notify(); }, { tip: "Saved requests and history of every project on this computer" })))
+      .when(!!this.overwrite, (el) => el.child(h_flex().flex_none().px(GT).pb(8).gap(8).items_center()
+        .child(div().flex_1().min_w(0).text_size(TYPE.meta).text_color(t.warning).whitespace_normal().child(`${COLLECTION} is already there and differs.`))
+        .child(u.button("ov-over", "Overwrite", (cx) => { const { old, text } = this.overwrite; cx.spawn(async (cx) => { try { await this.writeCollection(text, old); } catch (e) { notify({ title: "Not exported", body: String(e?.message ?? e), level: "error" }); } cx.notify(); }); cx.notify(); }, { size: "sm", variant: "danger" }))
+        .child(small("ov-keep", "Cancel", (cx) => { this.overwrite = null; cx.notify(); }))))
       .child(v_flex().id("ov-list").flex_1().min_h(0).overflow_y_scrollbar().pb(12).children(rows)
-        .when(!rows.length, (el) => el.child(u.empty({ icon: "api", title: "Nothing saved yet", body: "Press New, paste a cURL command into the URL box, or use “Try it” in the API panel." }))));
+        .when(!rows.length, (el) => el.child(u.empty({ icon: "api", title: saved.length ? "No match" : "Nothing saved yet", body: saved.length ? "Try another word." : "Press New, paste a cURL command into the URL box, or use “Try it” in the API panel." }))));
   }
 
   environments(t, u) {
@@ -328,7 +407,10 @@ export default class Client extends View {
       return out;
     }
     if (this.area === "body") return out.child(area(320)).child(h_flex().flex_none().gap(8).child(div().flex_1().child(hint("Sent as typed. JSON gets its Content-Type.")))
-      .child(u.link("pretty", "Prettify JSON", (cx) => { try { r.body = JSON.stringify(JSON.parse(r.body), null, 2); this.save(); this.fill(); } catch { notify({ title: "Not valid JSON", body: r.name, level: "warning", timeout: 2000 }); } cx.notify(); })));
+      .child(u.link("pretty", "Prettify JSON", (cx) => { try { r.body = JSON.stringify(JSON.parse(r.body), null, 2); this.save(); this.fill(); } catch { notify({ title: "Not valid JSON", body: r.name, level: "warning", timeout: 2000 }); } cx.notify(); })))
+      .child(u.toggle("nobody", "Don't save this body on disk", r.noBody, (cx) => { r.noBody = !r.noBody; this.save(); cx.notify(); }))
+      .child(hint("Secret-looking fields are never saved. Switch this on when the body holds personal or secret data under other names."));
+    if (this.area === "tests") return out.child(area(200)).child(hint("Checked after each Send, one per line:  status = 200  ·  time < 500  ·  body contains ok  ·  json data.items.0.id = 5   (# switches a line off)"));
     if (this.area === "docs") return out.child(area(320)).child(hint("Notes about this call, saved with it."));
     if (this.area === "auth") return out
       .child(h_flex().flex_none().gap(6).children(["none", "bearer", "basic"].map((a) => u.button(`au-${a}`, a[0].toUpperCase() + a.slice(1), (cx) => { r.auth.type = a; this.save(); cx.notify(); }, { size: "sm", variant: r.auth.type === a ? "secondary" : "ghost" }))))
@@ -349,6 +431,9 @@ export default class Client extends View {
   response(t, u) {
     const r = this.req, mono = settings().font_family;
     if (this.busy === r.id) return u.state({ kind: "loading", title: "Sending…" });
+    if (this.refused.has(r.id)) return u.empty({ title: "Nothing is listening there", body: this.err.get(r.id), cta: h_flex().gap(8)
+      .child(u.button("rs-tasks", "Open Dev tasks", () => run("tabs-graph.panel-dev-open"), { size: "sm", variant: "primary", tip: "Start the server from the Dev panel" }))
+      .child(u.button("rs-retry", "Retry", (cx) => this.send(cx), { size: "sm", icon: "refresh" })) });
     if (this.err.has(r.id)) return u.state({ kind: "error", title: "Not sent", body: this.err.get(r.id), retry: (cx) => this.send(cx) });
     const res = this.res.get(r.id);
     if (!res) return v_flex().size_full().items_center().justify_center().gap(14)
@@ -368,13 +453,16 @@ export default class Client extends View {
         .child(div().text_size(TYPE.meta).text_color(t.muted).child(`${res.ms} ms · ${res.size < 1024 ? `${res.size} B` : `${(res.size / 1024).toFixed(1)} KB`}`))
         .child(u.iconButton("rs-copy", "copy", (cx) => this.copy(all.join("\n"), "Response", cx), { tip: "Copy" })))
       .child(v_flex().id("rs-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(GT).pb(12).font_family(mono).text_size(TYPE.mono)
+        .when(res.checks.length > 0, (el) => el.child(v_flex().flex_none().pb(10).gap(2).text_size(TYPE.meta)
+          .child(div().font_medium().text_color(res.checks.every((c) => c.ok) ? t.success : t.danger).child(`Tests ${res.checks.filter((c) => c.ok).length}/${res.checks.length} passed`))
+          .children(res.checks.map((c) => div().whitespace_normal().text_color(c.ok ? t.muted : t.danger).child(`${c.ok ? "✓" : "✗"} ${c.line}${c.why ? ` — ${c.why}` : ""}`)))))
         .children(shown.map((l) => div().whitespace_normal().child(l.slice(0, 2000) || " ")))
         .when(all.length > shown.length || res.size > 200000, (el) => el.child(div().pt(6).text_color(t.dim).child("Cut here. Copy takes what was read (up to 200 KB)."))));
   }
 
   editor(t, u) {
     const r = this.req;
-    const count = (id) => id === "params" || id === "headers" || id === "vars" ? toRows(r[id]).filter((x) => x.on).length : id === "body" ? +!!r.body.trim() : id === "docs" ? +!!r.docs.trim() : id === "history" ? r.history.length : 0;
+    const count = (id) => id === "params" || id === "headers" || id === "vars" ? toRows(r[id]).filter((x) => x.on).length : id === "body" ? +!!r.body.trim() : id === "tests" ? r.tests.split("\n").filter((x) => x.trim() && !x.trim().startsWith("#")).length : id === "docs" ? +!!r.docs.trim() : id === "history" ? r.history.length : 0;
     const left = v_flex().size_full().min_w(0)
       .child(h_flex().id("areas").flex_none().flex_wrap().px(GT).gap(20).border_b(1).border_color(u.line)
         .children(AREAS.map(([id, label]) => { const on = this.area === id, n = count(id);
@@ -385,7 +473,10 @@ export default class Client extends View {
     return v_flex().flex_1().min_h(0)
       .child(h_flex().flex_none().px(GT).pt(8).gap(8).items_center()
         .child(div().flex_1().min_w(0).child(u.field(Input, this.name, { icon: null, h: 26 })))
-        .child(this.menuButton(t, u, "rq-env", div().text_size(TYPE.meta).child(this.envName || "No .env"), this.envFiles.length ? this.envFiles.map((f) => ({ id: f, label: f, on: f === this.envName, onClick: (cx) => this.pickEnv(f, cx) })) : [{ title: "No .env file here" }]))
+        .child(div().w(120).flex_none().child(u.field(Input, this.folderBox, { icon: null, h: 26 })))
+        .child(this.menuButton(t, u, "rq-env", div().text_size(TYPE.meta).child(r.env || this.envName || "No .env"), this.envFiles.length
+          ? ["", ...this.envFiles].map((f) => ({ id: f || "shared", label: f || `Shared (${this.envName})`, on: f === r.env, onClick: (cx) => { r.env = f; this.save(); cx.notify(); } }))
+          : [{ title: "No .env file here" }]))
         .child(u.button("rq-note", "To Notes", () => this.toNotes(), { size: "sm", variant: "ghost", tip: "Save method, URL and status as a note of this space" })))
       .child(h_flex().flex_none().px(GT).py(8).gap(10).items_center()
         .child(h_flex().flex_1().min_w(0).h(36).px(4).gap(4).items_center().rounded(RADIUS.control).border_1().border_color(u.line)
@@ -393,13 +484,18 @@ export default class Client extends View {
           .child(Input.new(this.url).flex_1().min_w(0).h_full().text_size(TYPE.body).text_color(t.foreground))
           .child(u.iconButton("rq-curl", "code", (cx) => this.copy(curlCommand(r), "curl command ({{variables}} become $variables)", cx), { tip: "Copy as cURL" })))
         .child(u.button("rq-send", "Send", (cx) => this.send(cx), { variant: "primary", disabled: !!this.busy })))
-      .child(div().flex_1().min_h(0).child(u.split("rq-split", this.split, left, this.response(t, u), { min: 360, max: 1200 })));
+      .when(this.warn?.id === r.id, (el) => el.child(div().flex_none().px(GT).pb(6).text_size(TYPE.meta).text_color(t.warning).whitespace_normal().child(this.warn?.text ?? "")))
+      // too narrow for two columns (a side panel open): the response goes under the request, not off screen
+      .child(div().flex_1().min_h(0).child(this.narrow
+        ? v_flex().size_full().child(div().flex_1().min_h(0).child(left)).child(v_flex().flex_1().min_h(0).border_t(1).border_color(u.line).child(this.response(t, u)))
+        : u.split("rq-split", this.split, left, this.response(t, u), { min: 360, max: 1200 })));
   }
 
   render() {
     const t = palette(theme()), u = ui(t, ICON);
     return v_flex().id("client").size_full().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
       .track_focus(this.kb)
+      .on_size_change((s, cx) => { const narrow = s.width < NARROW; if (narrow !== !!this.narrow) { this.narrow = narrow; cx.notify(); } })
       .on_key_down((e, cx) => { if (e.keystroke === "cmd-enter" || e.keystroke === "ctrl-enter") { this.send(cx); cx.stop_propagation(); } })
       .child(u.progress(!!this.busy))
       .child(this.strip(t, u))
