@@ -211,6 +211,18 @@ export function migrate(old, store) {
   }
 }
 
+// Older versions could also write into ANOTHER mod's store (see ui.js localStore): STRAY_SH prints every store file
+// that holds requests, recover() copies them over. The files themselves belong to other mods and are left alone.
+export const STRAY_SH = `for f in "\${HERDR_APP_HOME:-\${HERDR_HOME:-$HOME/.config/herdr-app}}"/data/*/store*.json; do grep -q '"requests\\.v1:' "$f" 2>/dev/null && { cat "$f"; printf '\\036'; }; done; true`;
+export function recover(out, store) {
+  for (const part of out.split("\x1e")) {
+    let data;
+    try { data = JSON.parse(part); } catch { continue; }
+    const keys = Object.keys(data);
+    migrate({ length: keys.length, key: (i) => keys[i], getItem: (k) => data[k], removeItem: () => {} }, store);
+  }
+}
+
 // Data saved by an older version goes through today's rules once it is read.
 export function resanitize(store) {
   const keys = Array.from({ length: store.length }, (_, i) => store.key(i)).filter((k) => k?.startsWith("requests.v1:") && !/:(open|env)$/.test(k));

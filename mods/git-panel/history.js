@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { exec, panes, spaces, run, theme, settings } from "herdr";
-import { palette, ui, splitState, listKeys, GT, TYPE, ROW } from "./ui.js";
+import { palette, ui, splitState, listKeys, GT, TYPE, ROW, localStore } from "./ui.js";
 import { ICON, baseName, readHistory } from "./lib.js";
 import { graphKit, avatar } from "./graph.js";
 import { CommitTab } from "./commit.js";
@@ -22,9 +22,10 @@ export function openHistory(root, on, hash) {
 
 export class HistoryTab {
   init(cx, p) {
+    this.store = localStore(cx);
     this.root = p.history.root; this.on = p.history.on ?? null; this.want = p.history.hash ?? null;
     this.commits = null; this.limit = STEP; this.error = null; this.loading = true; this.detail = null; this.detailHash = null; this.w = 0;
-    this.st = splitState("history", 440); this.kb = cx.focus_handle(); this.list = { sel: null }; this.scroll = VirtualListScrollHandle.new();
+    this.st = splitState(this.store, "history", 440); this.kb = cx.focus_handle(); this.list = { sel: null }; this.scroll = VirtualListScrollHandle.new();
     cx.spawn(async (cx) => this.load(cx));
   }
 
@@ -48,7 +49,7 @@ export class HistoryTab {
     this.list.sel = i;
     if (this.detailHash === c.hash) return;
     this.detailHash = c.hash; this.detail = new CommitTab();
-    this.detail.init(cx, { commit: { root: this.root, on: this.on, kind: "commit", ref: c.hash, subject: c.subject, author: c.author, when: c.when } });
+    this.detail.init(cx, { store: this.store, commit: { root: this.root, on: this.on, kind: "commit", ref: c.hash, subject: c.subject, author: c.author, when: c.when } });
     cx.notify();
   }
 

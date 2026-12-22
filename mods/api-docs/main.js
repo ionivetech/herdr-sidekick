@@ -6,7 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, props, spaces, panes, focused, exec, readTextFile, run, shared, setShared, settings, notify, window } from "herdr";
-import { tilde, ui, palette, mix, G, GT, TYPE, ROW, RADIUS, ICO, listKeys, splitState, shx, fwd } from "./ui.js";
+import { tilde, ui, palette, mix, G, GT, TYPE, ROW, RADIUS, ICO, listKeys, splitState, shx, fwd, localStore } from "./ui.js";
 import { parseSpec } from "./yaml.js";
 import { newRequest, curlCommand, fromOperation, sharedStore, migrate, resanitize } from "./reqlib.js";
 import { METHODS, model, params, requestBodies, responses, typeLabel, children, deref, lineOf } from "./model.js";
@@ -71,6 +71,7 @@ export function openTab(file, root, on, sel) {
 
 export default class ApiDocs extends View {
   init(_p, cx) {
+    this.store = localStore(cx);
     const store = sharedStore(shared, setShared); // requests an older API Client left in this mod's storage
     migrate(localStorage, store); resanitize(store);
     const p = props()?.api;
@@ -84,7 +85,7 @@ export default class ApiDocs extends View {
     this.search.on("submit", (_e, cx) => this.enterNav(this.ks.sel, cx)); // Enter may reach the input instead of the key handler
     if (this.tab) {
       this.file = p.file; this.root = p.root; this.on = p.on; this.sel = p.sel ?? null; this.selN = shared(SEL)?.n ?? 0;
-      this.splitSt = splitState("api-nav", 320); // nav | detail, draggable and foldable
+      this.splitSt = splitState(this.store, "api-nav", 320); // nav | detail, draggable and foldable
       cx.spawn(async (cx) => { await this.reload(); cx.notify(); });
       // follow edits to the file while this tab is the one on screen
       cx.timer.every(3000, (cx) => { if (window()?.active !== false && this.isShown()) cx.spawn(async (cx) => { if (await this.reload(true)) cx.notify(); }); });
@@ -123,7 +124,7 @@ export default class ApiDocs extends View {
       if (this.key !== key) return;
       const [root, ...files] = (r?.stdout ?? "").split("\n").filter(Boolean);
       this.root = fwd(root, w.on) ?? w.dir; this.on = w.on; this.files = files;
-      const remembered = localStorage.getItem(`api.file:${this.root}`);
+      const remembered = this.store.getItem(`api.file:${this.root}`);
       this.file = files.includes(remembered) ? remembered : files[0] ?? null;
       await this.reload();
       this.loading = false; cx.notify();
@@ -140,7 +141,7 @@ export default class ApiDocs extends View {
   }
 
   pickFile(f, cx) {
-    this.file = f; this.menu = false; localStorage.setItem(`api.file:${this.root}`, f);
+    this.file = f; this.menu = false; this.store.setItem(`api.file:${this.root}`, f);
     cx.spawn(async (cx) => { await this.reload(); cx.notify(); });
   }
 

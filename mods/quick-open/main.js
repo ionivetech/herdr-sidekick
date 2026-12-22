@@ -6,7 +6,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, home, spaces, panes, run, theme, props, closeOverlay, shared, setShared, settings } from "herdr";
 import { icon } from "./resolve.js";
-import { tilde, palette, ui, mix, TYPE, RADIUS, shx, fwd } from "./ui.js";
+import { tilde, palette, ui, mix, TYPE, RADIUS, shx, fwd, localStore } from "./ui.js";
 
 const baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
 const MAX = 80;
@@ -36,6 +36,7 @@ function where() {
 
 export default class QuickOpen extends View {
   init(_p, cx) {
+    this.store = localStore(cx);
     this.mode = "files"; this.q = ""; this.at = 0; this.hits = []; this.busy = false; this.note = null;
     this.files = null; this.root = null; this.gen = 0; this.rg = undefined;
     const w = where(); this.w = w;
@@ -85,7 +86,7 @@ export default class QuickOpen extends View {
     if (!this.files) return [];
     const { q } = this.query(), words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) {
-      const pre = this.root + "/", recent = [...Object.keys(shared("code-editor.open") ?? {}).reverse(), ...JSON.parse(localStorage.getItem("recent") ?? "[]")]
+      const pre = this.root + "/", recent = [...Object.keys(shared("code-editor.open") ?? {}).reverse(), ...JSON.parse(this.store.getItem("recent") ?? "[]")]
         .filter((p) => p.startsWith(pre)).map((p) => p.slice(pre.length)).filter((p) => this.known().has(p)); // skip deleted/moved files
       const seen = new Set(), top = [];
       for (const p of recent) if (!seen.has(p)) { seen.add(p); top.push({ p, lower: p.toLowerCase(), name: baseName(p).toLowerCase(), recent: true }); }
@@ -154,7 +155,7 @@ export default class QuickOpen extends View {
     if (!r || !this.root) return;
     const path = `${this.root}/${r.p}`, ids = shared("code-editor.open") ?? {};
     this.close();
-    localStorage.setItem("recent", JSON.stringify([path, ...JSON.parse(localStorage.getItem("recent") ?? "[]").filter((x) => x !== path)].slice(0, 50)));
+    this.store.setItem("recent", JSON.stringify([path, ...JSON.parse(this.store.getItem("recent") ?? "[]").filter((x) => x !== path)].slice(0, 50)));
     if (r.line) setShared("code-editor.goto", { ...(shared("code-editor.goto") ?? {}), [path]: { line: r.line, n: Date.now() } });
     const id = ids[path];
     if (id && panes().some((p) => p.tab === id && p.mod === "code-editor")) run("tab.select", { id });

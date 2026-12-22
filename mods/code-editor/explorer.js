@@ -3,7 +3,7 @@ import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualLi
 import { exec, theme, window, openOverlay, shared, spaces, layout, watchFolder, run, nextCommand } from "herdr";
 import { msg, baseName, location, icon, openFile, openTabs, dirtyFiles, askFile } from "./common.js";
 import { Menu } from "./popups.js";
-import { tilde, ui, palette, mix, listKeys, TYPE, ROW, ICO, shx, unix, keyLabel, keyOf } from "./ui.js";
+import { tilde, ui, palette, mix, listKeys, TYPE, ROW, ICO, shx, unix, keyLabel, keyOf, localStore } from "./ui.js";
 import { FindPanel } from "./search.js";
 import { ago } from "./history.js";
 
@@ -47,7 +47,7 @@ export class Explorer {
     this.selPath = null; this.hitH = { sel: null }; this.hitsScroll = ScrollHandle.new();
     this.searchIn = InputState.new({ placeholder: "Search files and folders" });
     this.searchIn.on("change", (_e, cx) => this.onQuery(this.searchIn.value(), cx));
-    this.mode = "tree"; this.findP = new FindPanel(this); this.findN = shared("code-editor.find")?.n ?? 0;
+    this.mode = "tree"; this.store = localStore(cx); this.findP = new FindPanel(this); this.findN = shared("code-editor.find")?.n ?? 0;
     this.ensure(cx);
     // keys.json can bind `"cmd-shift-f": "code-editor.search"`; file tabs ask through shared "code-editor.find"
     cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "search") { this.openFind(null, cx); cx.notify(); } else if (c === "focus") { this.focusList(); cx.notify(); } else askFile(c); } });

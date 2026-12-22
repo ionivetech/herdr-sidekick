@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, notify, exec, home, readTextFile, writeTextFile } from "herdr";
-import { palette, ui, mix, TYPE, RADIUS, ICO, unix, keyOf, fwd } from "./ui.js";
+import { palette, ui, mix, TYPE, RADIUS, ICO, unix, keyOf, fwd, localStore } from "./ui.js";
 
 // Space avatar, the same as the sidebar's (mods/spaces): the colour stored in shared("space.colors"), the first letter or emoji.
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -56,9 +56,10 @@ function find(node, id) {
 
 export default class Tabs extends View {
   init(_p, cx) {
+    this.store = localStore(cx);
     this.tabScroll = ScrollHandle.new(); this.shownActive = null; // keeps the active tab in view
     this.pressed = null; this.hotTab = null; this.segW = {};
-    this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    this.panels = JSON.parse(this.store.getItem("panels") ?? "{}");
     cx.spawn(async (cx) => { for (;;) { this.command(await nextCommand()); cx.notify(); } });
     // recent folders for the space switcher: checked on a beat, not while drawing
     cx.timer.every(1500, () => { const s = spaces().find((x) => x.active), here = s && !s.machine ? cwd()?.dir : null; if (here && here !== this.lastDir) { this.lastDir = here; remember(here); } });
@@ -114,7 +115,7 @@ export default class Tabs extends View {
     }
     if (this.panels[space.id] === now) return;
     this.panels[space.id] = now;
-    localStorage.setItem("panels", JSON.stringify(this.panels));
+    this.store.setItem("panels", JSON.stringify(this.panels));
   }
 
   // The shown space and its ⌘ number; the popover lists every space with its number to switch.

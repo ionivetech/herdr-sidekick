@@ -2,7 +2,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { exec, panes, spaces, run, theme, notify, settings } from "herdr";
 import { DiffTab } from "./diff.js";
-import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO } from "./ui.js";
+import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO, localStore } from "./ui.js";
 import { ICON, baseName, fileIcon } from "./lib.js";
 import { friendly } from "./guard.js";
 
@@ -26,9 +26,10 @@ export function openCommit(spec) {
 
 export class CommitTab {
   init(cx, p) {
+    this.store = p.store ?? localStore(cx); // a nested view reuses its parent's: it may be opened after an await
     this.s = p.commit; this.files = null; this.error = null; this.note = null; this.busy = null; this.menu = false; this.ask = null; this.w = 0; this.h = 0;
     this.diff = null; this.diffPath = null; this.list = { sel: null };
-    this.st = splitState("commit", 360); this.kb = cx.focus_handle(); this.scroll = VirtualListScrollHandle.new();
+    this.st = splitState(this.store, "commit", 360); this.kb = cx.focus_handle(); this.scroll = VirtualListScrollHandle.new();
     cx.spawn(async (cx) => this.load(cx));
   }
 
@@ -134,9 +135,12 @@ export class CommitTab {
       .when(files.length > 0, (el) => el.child(u.section("Files", { count: files.length, action: h_flex().gap(6)
         .child(div().text_size(TYPE.meta).text_color(t.success).child(`+${adds}`)).child(div().text_size(TYPE.meta).text_color(t.danger).child(`−${dels}`)) })))
       .child(list);
-    const right = this.diff ? this.diff.render(cx) : div().size_full().bg(t.background);
     // B9: in a narrow pane (small window, or inside History) the files go above the diff, which then gets the full width
     const narrow = this.w > 0 && this.w < 860, listH = Math.max(180, Math.min(320, this.h * 0.4));
+    // The diff measured itself before this pane knew its own width (the split is then replaced by the stack), so
+    // it is told: otherwise it stays at the first, narrow width.
+    if (this.diff && this.w > 0) this.diff.width = narrow ? this.w : this.w - (this.st.folded ? 0 : this.st.w);
+    const right = this.diff ? this.diff.render(cx) : div().size_full().bg(t.background);
     return div().id("commit-tab").size_full().min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
       .on_size_change((z, cx) => { const k = settings().zoom || 1, w = z.width / k, h = z.height / k; if (Math.abs(w - this.w) > 20 || Math.abs(h - this.h) > 40) { this.w = w; this.h = h; cx.notify(); } })
       .child(narrow ? v_flex().size_full().min_w(0)

@@ -2,7 +2,7 @@ import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list, VirtualListScrollHandle, ScrollHandle } from "gpui-base";
 import { home, spaces, panes, focused, exec, shared, theme, settings, window, props, notify, run, openOverlay, layout, readTextFile, nextCommand } from "herdr";
 import { DiffTab, openDiff, openInEditor } from "./diff.js";
-import { tilde, ui as makeUi, mix, G, palette, TYPE, ROW, ICO, RADIUS, listKeys, shx, keyLabel, fwd } from "./ui.js";
+import { tilde, ui as makeUi, mix, G, palette, TYPE, ROW, ICO, RADIUS, listKeys, shx, keyLabel, fwd, localStore } from "./ui.js";
 import { ReviewTab, watchAgents, openReview, open_ as reviewOf } from "./review.js";
 import { CompareTab, openCompare } from "./compare.js";
 import { CommitTab, openCommit } from "./commit.js";
@@ -61,13 +61,14 @@ export default class GitPanel extends View {
     if (p?.commit) { this.part = new CommitTab(); this.part.init(cx, p); return; }
     if (p?.history) { this.part = new HistoryTab(); this.part.init(cx, p); return; }
     watchAgents(cx); // baselines for "Review agent changes"; runs even while the panel is hidden
+    this.store = localStore(cx);
     this.tab = "changes"; this.limit = STEP; this.beat = 0; this.hot = null;
     this.files = []; this.branch = { name: "", upstream: null, ahead: 0, behind: 0 };
     this.commits = []; this.stashes = []; this.stashCount = 0; this.local = []; this.remote = []; this.ops = [];
     this.busy = null; this.error = null; this.confirm = null; this.collapsed = new Set();
     this.includeUntracked = true; this.amend = false; this.lastMsg = ""; this.sig = "";
     this.pending = null; this.checks = null; this.undo = null; this.drafts = new Map(); this.msgRoot = null; this.draftSeen = null;
-    this.rebase = localStorage.getItem("git.pullRebase") === "1";
+    this.rebase = this.store.getItem("git.pullRebase") === "1";
     // keyboard: one focus handle for whichever list is on screen; each list keeps its own selection
     this.kb = cx.focus_handle(); this.ch = { sel: null }; this.gr = { sel: null }; this.pk = { sel: null };
     this.chScroll = VirtualListScrollHandle.new(); this.grScroll = VirtualListScrollHandle.new(); this.pkScroll = ScrollHandle.new(); this.chRows = []; this.chSels = []; this.gItems = []; this.pkItems = [];
@@ -544,7 +545,7 @@ export default class GitPanel extends View {
       { id: "fetch", label: "Fetch", icon: "refresh", tip: "Check the remote for new commits; changes nothing locally", disabled: busy, onClick: (cx) => this.fetch(cx) },
       { id: "pull", label: "Pull", icon: "arrow-down", disabled: busy || !b.upstream, onClick: (cx) => this.pull(cx) },
       { id: "push", label: "Push", icon: "arrow-up", disabled: busy || !b.upstream || !b.ahead, onClick: (cx) => this.push(cx) },
-      { id: "rebase", label: "Pull with rebase", on: this.rebase, tip: "On: your commits are replayed on top of the remote. Off: a merge commit.", onClick: (cx) => { this.rebase = !this.rebase; localStorage.setItem("git.pullRebase", this.rebase ? "1" : "0"); cx.notify(); } },
+      { id: "rebase", label: "Pull with rebase", on: this.rebase, tip: "On: your commits are replayed on top of the remote. Off: a merge commit.", onClick: (cx) => { this.rebase = !this.rebase; this.store.setItem("git.pullRebase", this.rebase ? "1" : "0"); cx.notify(); } },
       { sep: true },
       { id: "compare", label: "Compare with branch…", icon: "compare", tip: "Every file that differs from a branch you pick, in a big tab: a pull request before you open it", disabled: !this.root, onClick: () => openCompare(this.root, this.on) },
       { id: "review", label: "Review agent changes", icon: "compare", ai: true, onClick: () => openReview(this.root) },

@@ -7,7 +7,7 @@ import { langOf, codeColors, pieces, spanOf, BUDGET } from "./syntax.js";
 import { ICON, baseName, fileIcon, parseStatus } from "./lib.js";
 import { isSecretFile, friendly } from "./guard.js";
 import { startComment, commentBar } from "./comments.js";
-import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, unix } from "./ui.js";
+import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, unix, localStore } from "./ui.js";
 
 // Review what an agent changed, like Cursor's "Review changes":
 // when an agent in a git repo starts working, a snapshot of the working tree (tracked + untracked files,
@@ -17,6 +17,9 @@ import { palette, ui, listKeys, splitState, GT, TYPE, ROW, ICO, RADIUS, shx, uni
 // With no recorded agent turn, the review compares against the last commit instead.
 
 export const KEY = "git-panel.review"; // { [repoTop]: { base, at, agent } }
+// Rows drawn per step. 3000 rows ran past the host's render budget ("interrupted") on a large new file.
+// shortcut: rows are not virtualized, so many "Show more" presses can still hit it; use a virtual list if that matters.
+const STEP = 600;
 const EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const msgOf = friendly;
 
@@ -111,8 +114,9 @@ export function splitFiles(text) {
 
 export class ReviewTab {
   init(cx, p) {
-    this.root = p.review.root; this.hidden = []; this.noteBox = null; this.files = null; this.busy = null; this.note = null; this.confirm = null; this.limit = 3000;
-    this.kb = cx.focus_handle(); this.list = { sel: null }; this.selPath = null; this.scroll = ScrollHandle.new(); this.st = splitState("review", 300);
+    this.store = localStore(cx);
+    this.root = p.review.root; this.hidden = []; this.noteBox = null; this.files = null; this.busy = null; this.note = null; this.confirm = null; this.limit = STEP;
+    this.kb = cx.focus_handle(); this.list = { sel: null }; this.selPath = null; this.scroll = ScrollHandle.new(); this.st = splitState(this.store, "review", 300);
     this.done = []; // [{ path, how: "accepted" | "reverted" }] files settled as a whole this session, listed under the files
     cx.spawn(async (cx) => { await this.load(); cx.notify(); });
     // Agents keep writing while you read: refresh while this tab is the one on screen.
@@ -195,7 +199,7 @@ export class ReviewTab {
     return fs[i] ?? null;
   }
 
-  pick(i, cx) { const f = this.files?.[i]; if (!f) return; this.list.sel = i; this.selPath = f.path; this.limit = 3000; this.confirm = null; cx.notify(); }
+  pick(i, cx) { const f = this.files?.[i]; if (!f) return; this.list.sel = i; this.selPath = f.path; this.limit = STEP; this.confirm = null; cx.notify(); }
 
   render(cx) {
     const t = palette(theme()), u = ui(t, ICON), mono = settings().font_family, b = pending(this.root), files = this.files ?? [];
@@ -294,10 +298,15 @@ export class ReviewTab {
           .child(div().flex_1().min_w(0).py(2).pr(GT).whitespace_normal().text_color(sign === " " ? t.muted : t.foreground).child(text(y, add ? look.addWord : look.delWord))));
       }
     }
-    if (shown > this.limit) out.push(h_flex().p(10).child(u.button("more", "Show more", (cx) => { this.limit += 3000; cx.notify(); }, { variant: "ghost", size: "sm" })));
+    if (shown > this.limit) out.push(h_flex().p(10).child(u.button("more", "Show more", (cx) => { this.limit += STEP; cx.notify(); }, { variant: "ghost", size: "sm" })));
     const right = v_flex().size_full().bg(t.background).on_size_change((z, cx) => { if (Math.abs(z.width - (this.rw ?? 0)) > 40) { this.rw = z.width; cx.notify(); } })
       .child(fileBar).child(v_flex().id("rv-hunks").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(24).children(out));
     const notes = commentBar(this, t, u, this.root);
-    return page.child(div().flex_1().min_h(0).child(u.split("rv-split", this.st, left, right, { min: 220, max: 560 }))).when(!!notes, (e) => e.child(notes));
+    // B9: in a narrow pane the files go above the diff, so the hunk buttons are not cut off
+    const body = this.w > 0 && this.w < 720
+      ? v_flex().size_full().min_w(0).child(div().flex_none().w_full().h(180).border_b(1).border_color(u.line).child(left)).child(div().flex_1().min_h(0).w_full().child(right))
+      : u.split("rv-split", this.st, left, right, { min: 220, max: 560 });
+    return page.on_size_change((z, cx) => { const w = z.width / (settings().zoom || 1); if (Math.abs(w - (this.w ?? 0)) > 20) { this.w = w; cx.notify(); } })
+      .child(div().flex_1().min_h(0).child(body)).when(!!notes, (e) => e.child(notes));
   }
 }

@@ -1,8 +1,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { theme, props, spaces, panes, focused, readTextFile, writeTextFile, home, run, shared, setShared, settings, notify, nextCommand } from "herdr";
-import { tilde, ui, palette, mix, GT, TYPE, ROW, RADIUS, ICO, splitState, shx, unix, keyOf, fwd } from "./ui.js";
-import { METHODS, newRequest, envPairs, resolve, curlConfig, curlCommand, redact, redactUrl, resanitize, sharedStore, migrate, isBlank, isLocal, assertions, exportCollection, importCollection, parseResponse, parseCurl, toRows, fromRows, pathNames, lines, SEND } from "./lib.js";
+import { theme, checking, props, spaces, panes, focused, readTextFile, writeTextFile, home, run, shared, setShared, settings, notify, nextCommand } from "herdr";
+import { tilde, ui, palette, mix, GT, TYPE, ROW, RADIUS, ICO, splitState, shx, unix, keyOf, fwd, localStore } from "./ui.js";
+import { METHODS, newRequest, envPairs, resolve, curlConfig, curlCommand, redact, redactUrl, resanitize, sharedStore, migrate, recover, STRAY_SH, isBlank, isLocal, assertions, exportCollection, importCollection, parseResponse, parseCurl, toRows, fromRows, pathNames, lines, SEND } from "./lib.js";
 
 // API Client: a Bruno-like HTTP client in a tab, opened from the API panel ("API Client" / "Try it"),
 // a port in Dev, or the command palette. Requests are saved per project folder.
@@ -41,10 +41,16 @@ export default class Client extends View {
     const p = props()?.requests ?? {};
     this.ctx = cx; this.area = "params"; this.resTab = "body"; this.busy = null; this.res = new Map(); this.err = new Map(); this.envFiles = []; this.env = {};
     migrate(localStorage, store); resanitize(store); // older data moves over and goes through today's redaction
+    // once: collections an older version left in other mods' stores
+    if (!store.getItem("recovered") && !checking()) cx.spawn(async (cx) => {
+      const r = await shx(["-c", STRAY_SH], { timeout: 10000 }).catch(() => null);
+      if (r?.code !== 0) return;
+      recover(r.stdout, store); store.setItem("recovered", "1"); this.refresh(); cx.notify();
+    });
     this.drafts = new Set(); this.refused = new Set(); this.warn = null; this.overwrite = null; this.wiping = false; this.q = "";
     this.mem = new Map(); this.list = []; this.openIds = []; this.view = "overview"; this.rows = []; this.pathShown = []; this.bulk = false;
     this.makePool();
-    this.split = splitState("api-client", 640);
+    this.split = splitState(localStore(cx), "api-client", 640);
     this.url = InputState.new({ placeholder: "Enter URL or paste a cURL command" });
     this.name = InputState.new({ placeholder: "Name" });
     this.folderBox = InputState.new({ placeholder: "Folder" });
@@ -181,9 +187,9 @@ export default class Client extends View {
     const rev = shared("requests.rev");
     if (this.key && rev !== this.rev) { this.rev = rev; this.refresh(); changed = true; }
     const picked = shared("env.selected")?.[this.root];
-    if (picked && picked !== this.envName && this.envFiles.includes(picked)) { // picked in the Dev panel
-      this.envName = picked;
-      cx.spawn(async (cx) => { await this.readEnv(); cx.notify(); });
+    if (picked && picked !== this.envName && picked !== this.lastPick) { // picked in the Dev panel
+      this.lastPick = picked; this.envName = picked;
+      cx.spawn(async (cx) => { await this.loadEnv(); cx.notify(); });
     }
     if (!this.key || !this.isShown()) return changed;
     const k = shared("requests.key");
@@ -261,6 +267,9 @@ export default class Client extends View {
   async loadEnv() {
     const ls = this.root ? await unix("ls", ["-1A", this.root]).catch(() => null) : null;
     this.envFiles = (ls?.stdout ?? "").split("\n").filter((n) => /^\.env(\..+)?$/.test(n)).sort();
+    // the Dev panel may have picked a file in a subfolder of the repo ("services/api/.env"): offer it too
+    const deeper = [shared("env.selected")?.[this.root], this.envName].filter((n) => n?.includes("/"));
+    for (const n of new Set(deeper)) if ((await readTextFile(`${this.root}/${n}`).catch(() => null)) !== null) this.envFiles.push(n);
     if (!this.envFiles.includes(this.envName)) this.envName = this.envFiles[0] ?? "";
     await this.readEnv();
   }
@@ -271,7 +280,7 @@ export default class Client extends View {
   async readEnv() { this.env = (await this.envOf(this.envName)) ?? {}; }
   // the folder's choice, shared with the Dev panel
   pickEnv(name, cx) {
-    this.envName = name; setShared("env.selected", { ...(shared("env.selected") ?? {}), [this.root]: name });
+    this.envName = this.lastPick = name; setShared("env.selected", { ...(shared("env.selected") ?? {}), [this.root]: name });
     cx.spawn(async (cx) => { await this.readEnv(); cx.notify(); });
   }
 

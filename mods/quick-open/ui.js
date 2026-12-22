@@ -49,10 +49,39 @@ export const ICO = { ui: 14, file: 16, inline: 12 };
 // Design-system icons (severity, maximize…) live with ui.js in git-panel, so every mod can use them.
 export const DS = (n) => `mods/git-panel/icons/${n}.svg`;
 
-// Width of a list | detail split, remembered per key. Keep the object on the view; u.split() draws it.
-export function splitState(key, w = 320) {
-  const saved = +(localStorage.getItem(`split:${key}`) ?? NaN);
-  return { key, w: Number.isFinite(saved) ? saved : w, drag: false, folded: localStorage.getItem(`split:${key}:fold`) === "1" };
+// localStorage that stays in this mod. Herdr picks the store at call time, and a continuation that init() started
+// without first waiting on the host (await null, a cached shellKind) runs under ANOTHER mod's store, as does all
+// that follows it. So: a marker tells whether the current store is ours; if not, serve reads from memory and hold
+// writes for a timer registered here, which always runs as us. Call it in init(), before any await.
+export function localStore(cx) {
+  let me = localStorage.getItem("sk.id");
+  if (!me) localStorage.setItem("sk.id", (me = `${Date.now()}.${Math.random()}`));
+  const ours = () => localStorage.getItem("sk.id") === me;
+  const mem = new Map(), dirty = new Set();
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); mem.set(k, localStorage.getItem(k)); }
+  const flush = () => {
+    if (!dirty.size || !ours()) return;
+    for (const k of dirty) if (mem.has(k)) localStorage.setItem(k, mem.get(k)); else localStorage.removeItem(k);
+    dirty.clear();
+  };
+  cx.timer.every(500, flush);
+  return {
+    getItem: (k) => {
+      if (!ours()) return mem.get(k) ?? null;
+      flush();
+      const v = localStorage.getItem(k);
+      if (v === null) mem.delete(k); else mem.set(k, v);
+      return v;
+    },
+    setItem: (k, v) => { mem.set(k, String(v)); dirty.add(k); flush(); },
+    removeItem: (k) => { mem.delete(k); dirty.add(k); flush(); },
+  };
+}
+
+// Width of a list | detail split, remembered per key in `store` (localStore). Keep the object on the view; u.split() draws it.
+export function splitState(store, key, w = 320) {
+  const saved = +(store.getItem(`split:${key}`) ?? NaN);
+  return { store, key, w: Number.isFinite(saved) ? saved : w, drag: false, folded: store.getItem(`split:${key}:fold`) === "1" };
 }
 
 // Keyboard for a list held on a view: `holder.sel` is the selected index (null: none yet).
@@ -312,7 +341,7 @@ export function ui(t0, iconPath) {
   const openBig = (id, onClick, tip = "Open in a tab") => button(id, null, (cx) => { onClick(cx); run("layout.hide", { id: "panel" }); }, { variant: "ghost", size: "sm", tip }).child(dsIco("maximize", 13));
   // list | detail you can drag (the bar) or fold (double-click the bar, or a header button calling st.folded = !st.folded).
   const split = (id, st, left, right, { min = 200, max = 720 } = {}) => {
-    const save = () => { localStorage.setItem(`split:${st.key}`, String(Math.round(st.w))); localStorage.setItem(`split:${st.key}:fold`, st.folded ? "1" : "0"); };
+    const save = () => { st.store.setItem(`split:${st.key}`, String(Math.round(st.w))); st.store.setItem(`split:${st.key}:fold`, st.folded ? "1" : "0"); };
     return h_flex().id(id).size_full().min_w(0)
       .on_mouse_move((e, cx) => { if (!st.drag) return; if (e.pressed_button !== "left") { st.drag = false; save(); return; } st.w = Math.max(min, Math.min(max, e.local_position.x)); cx.notify(); })
       .on_mouse_up("left", () => { if (st.drag) { st.drag = false; save(); } })

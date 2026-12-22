@@ -14,12 +14,12 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, exec, hc, home, theme, run, window, layout, shared, setShared, watchFolder, notify } from "herdr";
 
 const ICON = (n) => `mods/notes/icons/${n}.svg`;
-import { ui, palette, onColor, G, TYPE, ROW, ICO, listKeys, shx, unix, keyOf, fwd, maskSecrets } from "./ui.js";
+import { ui, palette, onColor, G, TYPE, ROW, ICO, listKeys, shx, unix, keyOf, fwd, maskSecrets, localStore } from "./ui.js";
 import { archived, restore, putBack, incoming, isLong, preview, toMarkdown, draftText, expiring, SWEEP_SH, TRASH_SH } from "./lib.js";
 const KEY = "notes.v1";
 const BOX = ICO.file, TICK = 10; // the done circle / pick box, and the check inside it
 const LINE = 18; // height of one body text line: glyphs beside wrapping text centre on it
-const remembered = (k) => { try { return new Set(JSON.parse(localStorage.getItem(k) ?? "[]")); } catch { return new Set(); } };
+const remembered = (store, k) => { try { return new Set(JSON.parse(store.getItem(k) ?? "[]")); } catch { return new Set(); } };
 const AGENT = /\b(claude|codex|gemini|aider|opencode|amp|cursor)\b/i; // whole names: "camp" or "cursorless" is not an agent
 const ago = (t) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
@@ -27,13 +27,13 @@ const ago = (t) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 
 const when = (at) => { const d = new Date(at), p = (n) => String(n).padStart(2, "0"); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 // {spaceId: [{t, d, b?, r?, ask?}]}; spaces that are not open keep their notes (the Archive).
-function load() {
-  const raw = localStorage.getItem(KEY);
+function load(store) {
+  const raw = store.getItem(KEY);
   try {
     const all = JSON.parse(raw ?? "{}");
     if (all && Object.values(all).every(Array.isArray)) return all;
   } catch {}
-  localStorage.setItem(`${KEY}.bad`, raw); // unreadable: keep a copy before the next save replaces it
+  store.setItem(`${KEY}.bad`, raw); // unreadable: keep a copy before the next save replaces it
   return {};
 }
 
@@ -62,7 +62,7 @@ export default class Notes extends View {
       }
     });
     cx.timer.every(30000, (cx) => { if (window()?.active !== false && panelShown("notes")) this.listPads(cx); });
-    this.all = load(); this.names = {}; try { this.names = JSON.parse(localStorage.getItem("notes.names") ?? "{}") ?? {}; } catch {}
+    this.store = localStore(cx); this.all = load(this.store); this.names = {}; try { this.names = JSON.parse(this.store.getItem("notes.names") ?? "{}") ?? {}; } catch {}
     this.open = new Set(); this.sending = null; this.branch = null; this.allBranches = false; this.picked = null; // picked: Set of notes while selecting
     this.readBranch(cx);
     cx.timer.every(4000, (cx) => { if (window()?.active !== false && panelShown("notes")) this.readBranch(cx); }); this.msg = null; this.text = ""; this.tools = []; this.shell = "/bin/zsh";
@@ -83,17 +83,17 @@ export default class Notes extends View {
     this.finding = false; this.q = ""; this.remind = null;
     this.findIn = InputState.new({ placeholder: "Search notes in every space…" });
     this.findIn.on("change", (_e, cx) => { this.q = this.findIn.value().trim().toLowerCase(); cx.notify(); });
-    this.addN = +localStorage.getItem("notes.addN") || 0; this.receive(); // may have been sent before this panel existed
+    this.addN = +this.store.getItem("notes.addN") || 0; this.receive(); // may have been sent before this panel existed
     cx.timer.every(500, (cx) => { this.keepNames(); if (this.receive()) cx.notify(); });
     cx.timer.every(15000, (cx) => { if (this.ring()) cx.notify(); });
     // folded branch groups (All branches view) and the Scratch section (folded until opened once) are remembered
-    this.brShut = remembered("notes.brShut"); this.padOpen = localStorage.getItem("notes.padOpen") === "1";
+    this.brShut = remembered(this.store, "notes.brShut"); this.padOpen = this.store.getItem("notes.padOpen") === "1";
   }
 
   receive() {
     const r = incoming(shared("notes.add"), this.addN);
     if (!r) return false;
-    this.addN = r.n; localStorage.setItem("notes.addN", String(r.n));
+    this.addN = r.n; this.store.setItem("notes.addN", String(r.n));
     for (const { space, note } of r.items) (this.all[space] ??= []).push(note); // no cap: each one was a click
     this.save();
     return true;
@@ -102,7 +102,7 @@ export default class Notes extends View {
   keepNames() {
     let changed = false;
     for (const s of spaces()) if (s.name && this.names[s.id] !== s.name) { this.names[s.id] = s.name; changed = true; }
-    if (changed) localStorage.setItem("notes.names", JSON.stringify(this.names));
+    if (changed) this.store.setItem("notes.names", JSON.stringify(this.names));
   }
   nameOf(id) { const s = spaces().find((x) => x.id === id); return s ? s.name || "space" : this.names[id] ? `${this.names[id]} (closed)` : "Closed space"; }
   // Notes whose reminder is due, in any space: notify once.
@@ -141,7 +141,7 @@ export default class Notes extends View {
     return agents.find((p) => p.focused) ?? agents[0];
   }
   list() { return this.all[this.space()?.id ?? "-"] ?? []; }
-  save() { localStorage.setItem(KEY, JSON.stringify(this.all)); }
+  save() { this.store.setItem(KEY, JSON.stringify(this.all)); }
 
   // Removes notes from a space; the bar under the box can put them back for 8 s.
   remove(key, gone, label, cx) {
@@ -174,7 +174,7 @@ export default class Notes extends View {
   wipeAll(cx) {
     this.all = {}; this.names = {}; this.undo = null; this.picked = null; this.sending = null; this.wipe = false;
     if (this.editing) this.stopEdit(cx);
-    for (const k of [KEY, `${KEY}.bad`, "notes.names", "notes.brShut"]) localStorage.removeItem(k);
+    for (const k of [KEY, `${KEY}.bad`, "notes.names", "notes.brShut"]) this.store.removeItem(k);
     this.brShut.clear(); setShared("notes.add", null); // it holds the last text sent here
     this.say("All notes deleted.", cx);
   }
@@ -292,7 +292,7 @@ export default class Notes extends View {
       const pick = (cx) => { if (!this.picked.delete(it)) this.picked.add(it); cx.notify(); };
       const sel = kr(picking ? pick : (cx) => this.edit(it, cx));
       const long = isLong(it.t), shown = long && !this.open.has(it) ? preview(it.t) : it.t;
-      const ask = !picking && (this.sending === it || !!it.ask), id = `n-${i}`, hot = !picking && (this.hot === id || ask || sel), on = picking && this.picked.has(it);
+      const ask = !picking && (this.sending === it || (!!it.ask && !it.d)), id = `n-${i}`, hot = !picking && (this.hot === id || ask || sel), on = picking && this.picked.has(it);
       if (picking) return u.sel(h_flex().id(id).flex_none().px(G - 6).py(5).gap(10).items_start().cursor_pointer().hover((x) => x.bg(u.rowSel)), sel, kf)
         .on_click((_e, cx) => pick(cx))
         .child(h_flex().flex_none().h(LINE).items_center().child(div().flex_none().size(BOX).rounded(BOX / 4).flex().items_center().justify_center()
@@ -330,7 +330,7 @@ export default class Notes extends View {
     const order = [...groups.keys()].sort((a, b) => (b === branch) - (a === branch) || (a === "") - (b === "") || a.localeCompare(b));
     // rows are built in display order, so ↑↓ follow what is on screen
     // a branch group heading folds its notes (remembered); Enter on it folds too
-    const flipBr = (k, cx) => { if (!this.brShut.delete(k)) this.brShut.add(k); localStorage.setItem("notes.brShut", JSON.stringify([...this.brShut])); cx.notify(); };
+    const flipBr = (k, cx) => { if (!this.brShut.delete(k)) this.brShut.add(k); this.store.setItem("notes.brShut", JSON.stringify([...this.brShut])); cx.notify(); };
     const rows = order.flatMap((k) => {
       if (k === "-") return groups.get(k).map(([it, i]) => row(it, i));
       const shut = this.brShut.has(k), hsel = kr((cx) => flipBr(k, cx));
@@ -411,7 +411,7 @@ export default class Notes extends View {
       // Scratch: folded by default; open, it is at most three rows tall and scrolls, so it never squeezes the notes
       .child(v_flex().flex_none().py(4).border_t(1).border_color(u.line)
         .child(u.section("Scratch", { id: "pad-sec", open: this.padOpen, count: this.pads.length || null,
-          onClick: (cx) => { this.padOpen = !this.padOpen; localStorage.setItem("notes.padOpen", this.padOpen ? "1" : "0"); cx.notify(); },
+          onClick: (cx) => { this.padOpen = !this.padOpen; this.store.setItem("notes.padOpen", this.padOpen ? "1" : "0"); cx.notify(); },
           action: h_flex().flex_none().gap(6).items_center().when(this.expiring > 0, (el) => el.child(u.pill(`${this.expiring} expiring`, { color: t.warning, id: "pad-exp", tip: "Untouched scratch notes move to Trash after 7 days" }))).child(u.link("pad-open", "Find or new", () => run("mod.open", { name: "scratch" }), { tip: "Open the scratch popup" })).when(!!keyOf("mod.open:scratch"), (el) => el.child(u.kbd(keyOf("mod.open:scratch")))) }))
         .when(this.padOpen && padRows.length > 0, (el) => el.child(v_flex().id("pad-list").max_h(ROW.list * 3).overflow_y_scrollbar().children(padRows)))
         .when(this.padOpen && !padRows.length, (el) => el.child(div().px(G).pb(4).text_size(TYPE.meta).text_color(t.dim).whitespace_normal().child("Throwaway notes outside your projects. Moved to Trash after 7 days untouched."))));

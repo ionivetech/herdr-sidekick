@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, hc, home, readTextFile, run, theme, window, notify, props, layout, settings, shared, setShared } from "herdr";
-import { tilde, ui, palette, G, GT, TYPE, ROW, ICO, RADIUS, listKeys, shx, unix, shellKind, openExternal, fwd, maskSecrets, toAgent } from "./ui.js";
+import { tilde, ui, palette, G, GT, TYPE, ROW, ICO, RADIUS, listKeys, shx, unix, shellKind, openExternal, fwd, maskSecrets, toAgent, localStore } from "./ui.js";
 import { packageScripts, packageManager, makeTargets, justRecipes, taskfileTasks, jsonScripts, rakeTasks, envPairs, groupEnv, listeners, winListeners, cwds, parseProblems, CHECKERS, taskScript, RUN_POLL, parseRuns, duration, taskReport, problemReport } from "./parse.js";
 
 // Dev panel for the folder of the terminal you are working in:
@@ -29,7 +29,6 @@ if [ -f pyproject.toml ] || [ -f ruff.toml ] || [ -f .ruff.toml ] || [ -f setup.
 const RUN = 'd="$HOME/.cache/herdr-problems"; (umask 077; mkdir -p "$d") || exit 1; pf="$d/$1.pid"; sh -c "$2" & p=$!; echo $p > "$pf"; wait $p; c=$?; rm -f "$pf"; exit $c';
 // shortcut: kills the checker and its direct children only; deeper grandchildren finish on their own.
 const STOP = 'd="$HOME/.cache/herdr-problems"; (umask 077; mkdir -p "$d") || exit 1; pf="$d/$1.pid"; [ -f "$pf" ] && { p=$(cat "$pf"); if [ -r "/proc/$p/winpid" ] && command -v taskkill >/dev/null 2>&1; then taskkill //T //F //PID "$(cat "/proc/$p/winpid")" >/dev/null 2>&1; else kill -TERM "$p" $(pgrep -P "$p" 2>/dev/null); fi; rm -f "$pf"; }; true'; // Git for Windows: the tree goes through taskkill
-const store = (k, v) => { if (v === undefined) { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } } localStorage.setItem(k, JSON.stringify(v)); };
 const TEMPLATE = /^\.env\.(example|sample|template|dist)$/;
 
 // The focused terminal's folder; a mod pane keeps the last one seen in this space.
@@ -59,14 +58,18 @@ function panelShown(id) {
 const probCount = (root) => { const r = root && shared("devtools.problems")?.[root]; return r ? r.errors + r.warnings : 0; };
 
 export default class Dev extends View {
+  // a JSON value kept in this mod's storage: read with one argument, write with two
+  json(k, v) { if (v === undefined) { try { return JSON.parse(this.store.getItem(k) ?? "null"); } catch { return null; } } this.store.setItem(k, JSON.stringify(v)); }
+
   init(_props, cx) {
+    this.store = localStore(cx);
     this.ctx = cx; const want = props()?.tab; this.tab = ["tasks", "ports", "problems"].includes(want) ? want : "tasks"; this.beat = 0; this.key = null; this.shell = null;
     this.groups = []; this.tasksDir = null; this.tasksReady = false;
     this.ports = []; this.portsReady = false; this.portsError = null; this.cwdOf = new Map(); this.stopping = null; this.onlyHere = true; this.portsOn = null; this.portsRoot = null; this.noCwd = false;
     this.env = []; this.envReady = false; this.shown = new Set(); this.shownAt = new Map();
     this.runs = new Map(); this.secret = null; this.error = null; // runs: task key -> {id, tab, code, secs, stopped, …}
     this.argsText = "";
-    this.pins = new Set(store("dev.pins") ?? []); this.last = store("dev.last") ?? {}; // pinned task keys; {tasksDir: {kind, name}}
+    this.pins = new Set(this.json("dev.pins") ?? []); this.last = this.json("dev.last") ?? {}; // pinned task keys; {tasksDir: {kind, name}}
     this.probRoot = null; this.probTools = []; this.probMissing = []; this.probReady = false; this.results = new Map(); this.checking = null; this.folded = new Set(); this.sevOnly = null; // null: all, else "error" / "warning"
     // Keyboard: rows register in render (kr), ↑↓ Enter Esc move over them; the top bar asks via shared("panel.focus").
     this.kb = cx.focus_handle(); this.ks = { sel: null }; this.K = []; this.pfN = shared("panel.focus")?.n;
@@ -75,12 +78,12 @@ export default class Dev extends View {
     const big = props()?.problems; this.big = big?.root ? big : null;
     if (this.big) { this.tab = "problems"; if (big.res) this.results.set(big.root, big.res); }
     // The active .env file per folder, shared with the API Client; kept here too so it survives a restart.
-    const savedEnv = store("env.selected");
+    const savedEnv = this.json("env.selected");
     if (savedEnv) setShared("env.selected", { ...savedEnv, ...shared("env.selected") });
     this.argsIn = InputState.new({ placeholder: "Extra arguments, e.g. --watch" });
     // Env lives in Tasks as a folded section (fold remembered); an old `tab: "env"` opens it.
-    this.envSec = want === "env" || !!store("dev.envSec");
-    this.open = store("dev.open") ?? {}; // {card id: open} for the cards the user has folded or unfolded
+    this.envSec = want === "env" || !!this.json("dev.envSec");
+    this.open = this.json("dev.open") ?? {}; // {card id: open} for the cards the user has folded or unfolded
     this.envQIn = InputState.new({ placeholder: "Filter keys · click one to show it (30 s)" }); this.envQ = ""; this.envOpen = null; this.envShut = new Set();
     this.envQIn.on("change", (_e, cx) => { this.envQ = this.envQIn.value().trim().toLowerCase(); cx.notify(); });
     this.argsIn.on("change", (_e, cx) => { this.argsText = this.argsIn.value().trim(); cx.notify(); });
@@ -176,6 +179,10 @@ export default class Dev extends View {
       f.missing = f.template ? [] : [...keys].filter((k) => !have.has(k));
       f.extra = f.template || !keys.size ? new Set() : new Set([...have].filter((k) => !keys.has(k))); // not in any example
     }
+    // the API Client keys its choice by the repo top, so this does too; a file deeper down is named by its path from there
+    const g = await unix("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd: loc.cwd, on: loc.on }).catch(() => null);
+    const [top, prefix = ""] = g?.code === 0 ? g.stdout.split("\n") : [];
+    this.envTop = fwd(top, loc.on) || loc.cwd; this.envPrefix = prefix;
     this.env = files; this.envDir = loc.cwd; this.envReady = true;
   }
 
@@ -193,7 +200,7 @@ export default class Dev extends View {
     const root = this.probRoot, tools = this.probTools, on = this.loc().on, n = Date.now();
     if (!root || !tools.length || this.checking) return;
     // the checker runs the project's own tools and config (node_modules/.bin, eslint.config.js…): ask once per folder
-    if (!localStorage.getItem(`dev.trust:${root}`)) { this.trustAsk = root; cx.notify(); return; }
+    if (!this.store.getItem(`dev.trust:${root}`)) { this.trustAsk = root; cx.notify(); return; }
     this.checking = { root, n, on };
     cx.spawn(async (cx) => {
       const items = [], notes = [];
@@ -276,7 +283,7 @@ export default class Dev extends View {
   runTask(group, item, cx, again = false) {
     const loc = this.loc(), key = `${this.tasksDir}|${group.kind}|${item.name}`, old = this.runs.get(key);
     if (!again && this.live(old?.tab)) { run("tab.select", { id: old.tab }); return; }
-    this.last[this.tasksDir] = { kind: group.kind, name: item.name }; store("dev.last", this.last);
+    this.last[this.tasksDir] = { kind: group.kind, name: item.name }; this.json("dev.last", this.last);
     const space = spaces().find((s) => s.active), dir = this.tasksDir;
     if (!space) return;
     cx.spawn(async (cx) => {
@@ -342,7 +349,7 @@ export default class Dev extends View {
 
   revokeTrust(cx) {
     if (this.checking?.root === this.probRoot) this.cancelCheck(cx);
-    localStorage.removeItem(`dev.trust:${this.probRoot}`);
+    this.store.removeItem(`dev.trust:${this.probRoot}`);
     cx.notify();
   }
 
@@ -385,7 +392,7 @@ export default class Dev extends View {
     cx.notify();
   }
 
-  togglePin(key, cx) { if (!this.pins.delete(key)) this.pins.add(key); store("dev.pins", [...this.pins]); cx.notify(); }
+  togglePin(key, cx) { if (!this.pins.delete(key)) this.pins.add(key); this.json("dev.pins", [...this.pins]); cx.notify(); }
   lastTask() {
     const l = this.last[this.tasksDir], g = l && this.groups.find((x) => x.kind === l.kind), it = g?.items.find((x) => x.name === l.name);
     return it ? { g, it } : null;
@@ -405,11 +412,11 @@ export default class Dev extends View {
   }
 
   useEnv(file, cx) {
-    setShared("env.selected", { ...shared("env.selected"), [this.envDir]: file });
+    setShared("env.selected", { ...shared("env.selected"), [this.envTop]: this.envPrefix + file });
     this.keepEnv(); cx.notify();
   }
   // Saves the choice, whether it was made here or in the API Client.
-  keepEnv() { const v = shared("env.selected"); if (v) store("env.selected", v); }
+  keepEnv() { const v = shared("env.selected"); if (v) this.json("env.selected", v); }
 
   // The Problems view as a big main-area tab (one per project folder), seeded with the results we have.
   openProblemsTab() {
@@ -467,12 +474,12 @@ export default class Dev extends View {
 
   // A card heading that folds its rows; the choice is remembered, and the keyboard walks it like any row.
   foldHead(u, kf, id, title, { open, count, action }) {
-    const flip = (cx) => { this.open[id] = !open; store("dev.open", this.open); cx.notify(); };
+    const flip = (cx) => { this.open[id] = !open; this.json("dev.open", this.open); cx.notify(); };
     return u.sel(u.section(title, { id, open, count, action, onClick: flip, strong: true }).px(G - 6).hover((x) => x.bg(u.rowSel)), this.kr(flip), kf);
   }
 
   cardIds() { return [...(this.pins.size ? ["g-pinned"] : []), ...this.groups.map((g) => `g-${g.kind}`), ...this.env.map((f) => `env-${f.name}`)]; }
-  foldAll(open, cx) { for (const id of this.cardIds()) this.open[id] = open; store("dev.open", this.open); cx.notify(); }
+  foldAll(open, cx) { for (const id of this.cardIds()) this.open[id] = open; this.json("dev.open", this.open); cx.notify(); }
 
   renderTasks(t, ico, empty, u) {
     if (!this.tasksReady) return u.state({ kind: "loading", title: "Looking for tasks…" });
@@ -530,10 +537,10 @@ export default class Dev extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(running ? `Running ${tools.join(", ")}…` : res ? `${tools.join(", ")} · ${new Date(res.at).toLocaleTimeString()}` : tools.join(", ") || "Nothing to run"))
       .child(running ? u.button("check-x", "Cancel", (cx) => this.cancelCheck(cx), { size: "sm", loading: false, icon: "stop", tip: "Stop the checker" })
         : u.button("check", "Check", (cx) => this.check(cx), { size: "sm", variant: "primary", icon: "check", disabled: !tools.length || !!this.checking, tip: !tools.length ? "Install the checker first" : this.checking ? "Another folder is being checked" : `Run ${tools.join(", ")} (up to 2 min each)` }));
-    if (localStorage.getItem(`dev.trust:${this.probRoot}`)) bar.child(u.button("untrust", "Revoke trust", (cx) => this.revokeTrust(cx), { size: "sm", variant: "ghost", tip: "Ask again before running this project's tools" }));
+    if (this.store.getItem(`dev.trust:${this.probRoot}`)) bar.child(u.button("untrust", "Revoke trust", (cx) => this.revokeTrust(cx), { size: "sm", variant: "ghost", tip: "Ask again before running this project's tools" }));
     const notes = [...(missing.length ? [`${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} configured here but not installed.`] : []), ...(res?.notes ?? [])];
     const trust = this.trustAsk && this.trustAsk === this.probRoot ? u.banner("warning", `Check runs this project's own tools and config (${tools.join(", ")}). A project you don't trust can run code this way.`, [
-      u.button("trust-yes", "Trust and check", (cx) => { localStorage.setItem(`dev.trust:${this.trustAsk}`, "1"); this.trustAsk = null; this.check(cx); }, { size: "sm", variant: "primary" }),
+      u.button("trust-yes", "Trust and check", (cx) => { this.store.setItem(`dev.trust:${this.trustAsk}`, "1"); this.trustAsk = null; this.check(cx); }, { size: "sm", variant: "primary" }),
       u.button("trust-no", "Cancel", (cx) => { this.trustAsk = null; cx.notify(); }, { size: "sm" })], { id: "trust" }) : null;
     const head = v_flex().flex_none().child(bar).when(!!trust, (el) => el.child(trust)).children(notes.map((n, i) => u.banner("warning", n, [], { id: `pn-${i}` })));
     if (!res) return v_flex().flex_1().min_h(0).child(head).child(running ? u.state({ kind: "loading", title: "Checking…" }) : u.empty({ icon: tools.length ? "play" : "check", title: tools.length ? "Not checked yet" : "Checker not installed", body: tools.length ? `Check runs ${tools.join(", ")} in ${tilde(this.probRoot)}.` : "Install it, then reload." }));
@@ -609,7 +616,7 @@ export default class Dev extends View {
     if (!this.envReady || !this.env.length) return [];
     const q = this.envQ, mono = settings().font_family, out = [];
     const nKeys = this.env.reduce((n, f) => n + f.pairs.length, 0), warn = this.env.some((f) => f.missing.length || f.pairs.some((p) => p.value === ""));
-    const flipSec = (cx) => { this.envSec = !this.envSec; store("dev.envSec", this.envSec); cx.notify(); };
+    const flipSec = (cx) => { this.envSec = !this.envSec; this.json("dev.envSec", this.envSec); cx.notify(); };
     const ssel = this.kr(flipSec);
     out.push(u.sel(u.section("Environment", { strong: true, id: "env-sec", open: this.envSec, onClick: flipSec, count: `${this.env.length} file${this.env.length > 1 ? "s" : ""} · ${nKeys} keys`,
       action: warn && !this.envSec ? u.sev("warning", ICO.inline) : null }).px(G - 6).hover((x) => x.bg(u.rowSel)), ssel, kf).mt(4));
@@ -630,7 +637,7 @@ export default class Dev extends View {
       if (!keys.length) continue;
       any = true;
       // only the first file starts open; a filter opens every file that matches
-      const fid = `env-${f.name}`, open = !!q || (this.open[fid] ?? n === 0), active = shared("env.selected")?.[this.envDir] === f.name;
+      const fid = `env-${f.name}`, open = !!q || (this.open[fid] ?? n === 0), active = shared("env.selected")?.[this.envTop] === this.envPrefix + f.name;
       const { prefix, groups } = groupEnv(keys);
       // the shared prefix joins the heading (".ENV · VITE_ 71"); rows show the rest of the name
       // what is wrong with the file shows on its heading, so a folded file still says so

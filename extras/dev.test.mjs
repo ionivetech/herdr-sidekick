@@ -50,7 +50,7 @@ globalThis.herdr = {
 const { default: Dev } = await import(pathToFileURL(path.join(tmp, "main.js")));
 const jobs = [], cx = { spawn: (f) => jobs.push(f(cx)), notify() {}, clip: "", read_from_clipboard() { return this.clip; }, write_to_clipboard(t) { this.clip = t; } };
 const done = () => Promise.all(jobs.splice(0));
-const view = () => Object.assign(new Dev(), { runs: new Map(), ports: [], cwdOf: new Map(), loc: () => ({ cwd: "/w/app", on: null }), tasksDir: "/w/app" });
+const view = () => Object.assign(new Dev(), { runs: new Map(), ports: [], cwdOf: new Map(), loc: () => ({ cwd: "/w/app", on: null }), tasksDir: "/w/app", store: globalThis.localStorage });
 const kills = () => calls.filter((c) => c.script.startsWith("kill "));
 
 // Stop: only a pid that still holds the listed port, on the machine it was listed on
@@ -75,10 +75,12 @@ assert.equal(cx.clip, "something of mine");
 v.copy("localhost:3000", cx); assert.equal(v.secret, null);
 
 // the active env file is shared with the API Client and saved, also when the client sets it
-v = view(); v.envDir = "/w/app"; shared["env.selected"] = { "/w/other": ".env" };
+v = view(); v.envTop = v.envDir = "/w/app"; v.envPrefix = ""; shared["env.selected"] = { "/w/other": ".env" };
 v.useEnv(".env.local", cx);
 assert.deepEqual(shared["env.selected"], { "/w/other": ".env", "/w/app": ".env.local" });
 assert.deepEqual(JSON.parse(mem["env.selected"]), shared["env.selected"]);
+v.envDir = "/w/app/services/api"; v.envPrefix = "services/api/"; v.useEnv(".env", cx);
+assert.equal(shared["env.selected"]["/w/app"], "services/api/.env"); // same key as the API Client's repo top
 shared["env.selected"] = { "/w/app": ".env" }; v.keepEnv(); assert.equal(JSON.parse(mem["env.selected"])["/w/app"], ".env");
 
 // failed runs: listed for "Run failed again", stopped and passed ones are not; send masks secrets

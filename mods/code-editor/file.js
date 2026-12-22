@@ -1,14 +1,14 @@
 import { canTest, runTestsFor } from "./tests.js";
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
-import { readTextFile, writeTextFile, theme, settings, window, notify, shared, setShared, spaces, exec, appHome, watchFolder, nextCommand } from "herdr";
+import { readTextFile, writeTextFile, theme, settings, window, notify, shared, setShared, run, spaces, exec, appHome, watchFolder, nextCommand } from "herdr";
 import { jsonRows } from "./json.js";
 import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, looksSecret, loadBlame, blameEntry } from "./history.js";
 import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer, askFile } from "./common.js";
 import { symbolsOf, routeAt } from "./symbols.js";
 import { buildRegex } from "./search.js";
 import { tokens, langOf as syntaxOf } from "./syntax.js";
-import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
+import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel, localStore } from "./ui.js";
 const REPLACE_KEY = () => (isMac() ? keyLabel("cmd-alt-f") : keyLabel("ctrl-h")); // Ctrl+Alt is AltGr on Windows
 
 // Read-only previews: office/rich documents as text (macOS textutil), PDFs as a page picture (Quick Look).
@@ -60,6 +60,7 @@ const ICON = (n) => `mods/code-editor/icons/${n}.svg`;
 
 export class FileTab {
   init(cx, p) {
+    this.store = localStore(cx); // before any await (see ui.js)
     this.path = p.file; this.root = p.root; this.on = p.on ?? null; this.name = baseName(p.file);
     this.paneId = p.pane; this.id = null; this.tries = 0; this.resolveTab();
     this.ext = extOf(this.name); this.lang = langOf(this.name);
@@ -75,7 +76,7 @@ export class FileTab {
     this.missing = false; this.diskChanged = false; this.conflict = false; this.error = null; this.loading = true;
     this.width = 900;
     this.auto = /\/herdr-notes\/scratch\//.test(this.path); // a Notes scratch pad: autosaved, no history or blame
-    this.rawMode = false; this.gotoN = shared("code-editor.goto")?.[this.path]?.n ?? 0; this.conflicts = []; this.blameOn = localStorage.getItem("ce.blame") === "1"; this.blame = null; this.blameLine = -1; this.cursor = -1;
+    this.rawMode = false; this.gotoN = shared("code-editor.goto")?.[this.path]?.n ?? 0; this.conflicts = []; this.blameOn = this.store.getItem("ce.blame") === "1"; this.blame = null; this.blameLine = -1; this.cursor = -1;
     this.line0 = p.line ?? null; this.sel0 = p.sel ?? null; // a link or a search hit asked for this line
     // Explorer's "File history" / "Blame" (shared "code-editor.act"): a fresh one is for this new tab too
     const act = shared("code-editor.act"); this.actN = act?.n ?? 0;
@@ -84,8 +85,8 @@ export class FileTab {
     this.outIn = InputState.new({ placeholder: "Filter symbols" });
     this.outIn.on("change", (_e, cx) => cx.notify());
     this.outIn.on("submit", (_e, cx) => { const s = this.outlineList()[0]; if (s) this.jumpTo(s.line, cx); });
-    this.histOn = false; this.hGit = localStorage.getItem("ce.hist.git") !== "0"; this.hLocal = localStorage.getItem("ce.hist.local") !== "0"; this.entries = []; this.histLoading = false; this.hot = null;
-    this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState("file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
+    this.histOn = false; this.hGit = this.store.getItem("ce.hist.git") !== "0"; this.hLocal = this.store.getItem("ce.hist.local") !== "0"; this.entries = []; this.histLoading = false; this.hot = null;
+    this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState(this.store, "file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
     this.kb = cx.focus_handle(); this.focusN = 0;
     this.boot(cx);
     this.keyN = shared("code-editor.key")?.n ?? 0;
@@ -482,7 +483,7 @@ export class FileTab {
 
   async toggleBlame(cx) {
     this.blameOn = !this.blameOn;
-    localStorage.setItem("ce.blame", this.blameOn ? "1" : "0");
+    this.store.setItem("ce.blame", this.blameOn ? "1" : "0");
     if (this.blameOn && this.blame === null && !this.blameBusy) await this.toggleBlameLoad(cx);
     cx.notify();
   }
@@ -631,7 +632,7 @@ export class FileTab {
 
   setSource(which, cx) {
     if (which === "git") this.hGit = !this.hGit; else this.hLocal = !this.hLocal;
-    localStorage.setItem("ce.hist.git", this.hGit ? "1" : "0"); localStorage.setItem("ce.hist.local", this.hLocal ? "1" : "0");
+    this.store.setItem("ce.hist.git", this.hGit ? "1" : "0"); this.store.setItem("ce.hist.local", this.hLocal ? "1" : "0");
     cx.spawn(async (cx) => { await this.loadHist(); cx.notify(); });
     cx.notify();
   }
@@ -823,7 +824,7 @@ export class FileTab {
 
   findInSpecs(query) {
     setShared("api.find", { query, n: Date.now() });
-    notify({ title: `Find ${query} in API Specs`, body: "Open the API panel to see it.", level: "info", timeout: 4000 });
+    run("layout.select", { stack: "panel-body", child: "api" }); run("layout.show", { id: "panel" });
   }
 
   moreItems() {

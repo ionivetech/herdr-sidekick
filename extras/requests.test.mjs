@@ -110,4 +110,17 @@ if (process.platform !== "win32") {
   is(got, { method: "POST", url: "/u?q=a%20b", key: 'k"\\1', body: base.body }, "what the server got");
   is([res.code, res.body, res.headers.includes("x-demo: 1"), fs.existsSync(file)], [201, '{"ok":true}', true, false], "response, and the config is removed");
 }
+// collections stranded in other mods' stores come back once, redacted; the files are only read
+{
+  const app = fs.mkdtempSync(`${os.tmpdir()}/req-stray-`);
+  fs.mkdirSync(`${app}/data/spaces`, { recursive: true }); fs.mkdirSync(`${app}/data/notes`, { recursive: true });
+  const stray = JSON.stringify({ "requests.v1:/r": JSON.stringify([{ id: "s1", name: "stray", url: "http://h?token=Sup3rS3cretValue" }]), other: "1" });
+  fs.writeFileSync(`${app}/data/spaces/store.json`, stray); fs.writeFileSync(`${app}/data/notes/store.json`, '{"notes.v1":"{}"}');
+  const out = await new Promise((done) => { let s = ""; const p = spawn("sh", ["-c", L.STRAY_SH], { env: { ...process.env, HERDR_APP_HOME: app } }); p.stdout.on("data", (d) => (s += d)); p.on("close", () => done(s)); });
+  const m = new Map(), shelf2 = { get length() { return m.size; }, key: (i) => [...m.keys()][i], getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
+  L.recover(out, shelf2);
+  const got = shelf2.getItem("requests.v1:/r");
+  is([JSON.parse(got).map((r) => r.name), /Sup3r/.test(got), fs.readFileSync(`${app}/data/spaces/store.json`, "utf8") === stray], [["stray"], false, true], "recover");
+  fs.rmSync(app, { recursive: true });
+}
 console.log("requests ok");

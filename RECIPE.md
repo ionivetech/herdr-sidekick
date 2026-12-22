@@ -85,9 +85,11 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 - **API:**
   - Endpoints with 44 px tinted method pills (GET info, POST success, PUT/PATCH warning, DELETE danger, shown as "DEL").
   - The tab shows parameters, the body, example cards with Copy and JSON colours, and response-code pills; three columns above 1100 px.
+- **Links between mods:** Dev (failed task, problem) and Git (line comments) send to Notes; Notes drafts the Git commit message; the editor filters the API panel; Try it and Ports Test open the API Client; the `.env` choice is shared by Dev and the client (`env.selected`, keyed by repo top); a refused send offers Open Dev tasks.
+- **Narrow panes:** Commit and Review stack the file list above the diff.
 - **Notes:**
   - A per-space checklist where done items are struck through.
-  - Scratch is a folded section, at most 3 rows tall.
+  - Scratch is a folded section, at most 3 rows tall. Notes untouched for 7 days move to Trash.
   - Notes go to the running agent, or to a new Claude/Codex tab.
 - **AI usage:** the hover card shows per-window bars with a 1×8 px pace tick at elapsed %, a status line (Ahead of pace / On pace / Plenty left, plus the reset time) and a 24 h sparkline (96 × 15-min buckets in localStorage).
 
@@ -126,7 +128,8 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - `~/.claude/herdr-usage.json`, written by the statusline snippet in `extras/`.
   - `~/.codex/sessions/**/rollout-*.jsonl`.
   - `~/.local/share/herdr-notes/` (recent folders, pins, scratch notes).
-- **No network calls by the mods.** Git fetch, pull and push happen only on click.
+- **Network:** only the API Client's `curl` when a request is sent, and git fetch, pull and push on click.
+- **Storage:** mods read and write `localStorage` only through `localStore(cx)` (`ui.js`), which keeps a call that Herdr attributes to another mod out of that mod's store. API Client requests live in `shared`, redacted; on first run it recovers requests that earlier builds left in other mods' stores (those files are not changed).
 - **Keys:** `keys.json` (macOS) binds:
   - ⌘E projects, ⌘O quick-open, ⌘⇧O scratch, ⌘⇧F find;
   - ⌘⇧G/E/R/N/A → `tabs-graph.panel-*`;
@@ -147,6 +150,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 
 ## Done when
 
+- Every `extras/*.test.mjs` and `mods/devtools/parse.test.mjs` passes, and `herdr-app check` passes for all 13 mods.
 - `node extras/self-check.mjs` prints `self-check ok`. It covers syntax, status/diff parsers, YAML/OpenAPI, word-diff pairing, and 4.5:1 colour contrast.
 - `herdr-app check mods/<each>` passes, and `herdr-app status` shows `"errors": []` with the layout active.
 - ⌘⇧G opens Git with the keyboard on Changes. Space stages the selected file, and the commit box is at the bottom.
