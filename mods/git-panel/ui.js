@@ -38,7 +38,7 @@
 //   room         openBig(): ⤢ "Open in a tab" in a panel header; split(): list | detail you can drag or fold
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
-import { home, run, exec, window, settings, keys } from "herdr";
+import { home, run, exec, window, settings, keys, setShared, notify } from "herdr";
 
 export const G = 14; // the panel's left/right gutter: everything lines up on it
 export const TYPE = { meta: 11, body: 12.5, mono: 12, title: 13, tab: 15, hero: 17 };
@@ -392,3 +392,21 @@ export function keyOf(action) {
   return b ? keyLabel(b.keys) : "";
 }
 
+
+// ---- Handing text to an agent ----------------------------------------------------------------
+// Secrets and personal data are masked before any text leaves the panel it came from.
+export function maskSecrets(text) {
+  return String(text ?? "")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[private key masked]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/g, "$1 ***")
+    .replace(/\b(eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|sk-[\w-]{12,}|gh[pousr]_\w{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,})/g, "***")
+    .replace(/(:\/\/)[^/@\s:]+:[^/@\s]+@/g, "$1***@")
+    .replace(/((?:authorization|token|secret|passw(?:or)?d|pwd|api[-_]?key|cookie|session(?:[-_]?id)?|signature|private[-_]?key)[\w-]*["']?\s*[:=]\s*["']?)(?!\*\*\*|Bearer |Basic |\{\{|\$)[^\s"'&,;]+/gi, "$1***")
+    .replace(/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, "[email]")
+    .replace(/(?<![\w.])\+?\d[\d -]{9,17}\d(?![\w.])/g, "[number]");
+}
+// Puts `text` in the space's Notes with the send choice open: nothing reaches an agent without that click.
+export function toAgent(text, space) {
+  setShared("notes.add", { n: Date.now(), space, t: maskSecrets(text).slice(0, 4000), ask: true });
+  notify({ title: "Added to Notes", body: "Open Notes and choose where to send it", level: "info", timeout: 2500 });
+}
