@@ -17,16 +17,17 @@ const ICON = (n) => `mods/code-editor/icons/${n}.svg`;
 // ---- pure: `git status --porcelain=v1 -z --no-renames` → letters per absolute path (self-check loads this) ----
 // M modified, A added, D deleted, U untracked, ! conflict. `dirty` holds every folder above a change, up to `root`.
 export function parsePorcelain(out, top, root) {
-  const status = new Map(), dirty = new Set(), untracked = new Set();
+  const status = new Map(), dirty = new Set(), untracked = new Set(), ignored = new Set();
   for (const e of out.split("\0").filter(Boolean)) {
     const x = e[0], y = e[1];
+    if (x === "!") { ignored.add(`${top}/${e.slice(3)}`.replace(/\/$/, "")); continue; }
     let p = `${top}/${e.slice(3)}`, letter = x === "?" ? "U" : x !== " " ? x : y;
     if (x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D")) letter = "!";
     if (p.endsWith("/")) { p = p.slice(0, -1); if (letter === "U") untracked.add(p); }
     status.set(p, letter);
     for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/")) { p = p.slice(0, i); dirty.add(p); if (p === root) break; }
   }
-  return { status, dirty, untracked };
+  return { status, dirty, untracked, ignored };
 }
 // ---- end pure ----
 
@@ -69,7 +70,7 @@ export class Explorer {
     const key = JSON.stringify([loc.cwd, loc.on]);
     if (key !== this.curKey) { const left = this.sessions.get(this.curKey); if (left) { left.index = null; left.indexAt = 0; } this.curKey = key; if (this.q) { this.q = ""; this.results = []; this.searchIn.set_value(""); } }
     if (this.sessions.has(key)) return;
-    const s = { root: loc.cwd, on: loc.on, dirs: new Map(), open: new Set(), ready: false, top: undefined, status: new Map(), dirty: new Set(), untracked: new Set() };
+    const s = { root: loc.cwd, on: loc.on, dirs: new Map(), open: new Set(), ready: false, top: undefined, status: new Map(), dirty: new Set(), untracked: new Set(), ignored: new Set() };
     this.sessions.set(key, s);
     if (this.sessions.size > 6) { const [k, old] = this.sessions.entries().next().value; old.watcher?.cancel?.(); this.sessions.delete(k); }
     s.boot = this.loadDir(s, s.root);
@@ -116,11 +117,11 @@ export class Explorer {
         s.top = g.code === 0 ? g.stdout.trim() : null;
       }
       if (!s.top) return false;
-      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--no-renames"], { cwd: s.root, on: s.on });
+      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--no-renames", "--ignored"], { cwd: s.root, on: s.on });
       if (r.code !== 0) return false;
-      const { status, dirty, untracked } = parsePorcelain(r.stdout, s.top, s.root);
-      const changed = JSON.stringify([...status]) !== JSON.stringify([...s.status]);
-      s.status = status; s.dirty = dirty; s.untracked = untracked;
+      const { status, dirty, untracked, ignored } = parsePorcelain(r.stdout, s.top, s.root);
+      const changed = JSON.stringify([...status, ...ignored]) !== JSON.stringify([...s.status, ...s.ignored]);
+      s.status = status; s.dirty = dirty; s.untracked = untracked; s.ignored = ignored;
       return changed;
     } catch { return false; }
   }
@@ -139,6 +140,12 @@ export class Explorer {
     if (own) return own;
     for (let p = path, i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/")) { p = p.slice(0, i); if (s.untracked.has(p)) return "U"; }
     return null;
+  }
+
+  // .gitignore'd itself or inside an ignored folder: drawn faded, like VS Code.
+  ignored(s, path) {
+    for (let p = path, i = p.length; i > 0; i = p.lastIndexOf("/")) { p = p.slice(0, i); if (s.ignored.has(p)) return true; }
+    return false;
   }
 
   async reloadAll(s) {
@@ -330,6 +337,7 @@ export class Explorer {
       const st = r.more ? null : this.statusOf(s, r.path);
       const nameColor = st && !r.dir ? stColor(st) : on || inTab ? t.foreground : t.muted;
       const lit = on || this.flash === r.path, picked = r.path === this.selPath;
+      const faded = !r.more && !st && this.ignored(s, r.path);
       const parts = r.depth ? this.rel(r.path).split("/") : [];
       const guides = Array.from({ length: r.depth }, (_, i) => div().w(11).h(ROW.list).flex_none().border_l(1)
         .border_color(`${s.root}/${parts.slice(0, i + 1).join("/")}` === hotDir ? guideHot : guide).ml(i === 0 ? 5 : 0));
@@ -339,8 +347,8 @@ export class Explorer {
         .children(guides)
         .child(div().w(ICO.ui).flex_none().flex().items_center().justify_center().text_color(picked || lit ? t.muted : t.dim)
           .child(r.dir ? svg(ICON(isOpen ? "chevron-down" : "chevron-right")).size(ICO.inline) : ""))
-        .child(r.more ? div().w(ICO.file) : image(icon(this.rel(r.path), r.dir, isOpen)).size(ICO.file).flex_none())
-        .child(div().flex_1().min_w(0).truncate().text_color(r.more ? t.dim : nameColor).child(r.name))
+        .child(r.more ? div().w(ICO.file) : image(icon(this.rel(r.path), r.dir, isOpen)).size(ICO.file).flex_none().when(faded, (el) => el.opacity(0.45)))
+        .child(div().flex_1().min_w(0).truncate().text_color(r.more ? t.dim : nameColor).when(faded, (el) => el.opacity(0.45)).child(r.name))
         .when(!!dirty[r.path], (el) => el.child(u.dot(t.warning)))
         .when(!r.more && !!st && !r.dir, (el) => el.child(div().flex_none().w(ICO.ui).text_size(TYPE.meta).font_semibold().text_color(stColor(st)).flex().justify_center().child(st)))
         .when(!r.more && r.dir && s.dirty.has(r.path), (el) => el.child(u.dot(t.warning, 5).mr(4).opacity(isOpen ? 0.5 : 0.9)));

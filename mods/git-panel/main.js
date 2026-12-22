@@ -408,7 +408,7 @@ export default class GitPanel extends View {
 
     const body = this.tab === "changes" ? this.renderChanges(t, u) : this.renderGraph(t, u, mono);
     // the progress line lies over the header's bottom edge: no room taken while idle
-    return root.child(div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(working)))).child(tabs)
+    return root.child(div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(working)))).child(tabs.pt(6))
       .children(notices).child(body);
   }
 

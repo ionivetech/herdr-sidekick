@@ -94,6 +94,8 @@ const { parseProblems } = await load(part("devtools/parse.js", "// Joins a check
   ok(Y.symbolsOf("class A:\n    def b(self):", "python").map((s) => s.name + s.depth).join() === "A0,b1", "py symbols");
   const E = await load(src("code-editor/explorer.js", "export function parsePorcelain", "// ---- end pure"));
   const st = E.parsePorcelain(" M src/a.js\0?? new/\0UU c.js\0", "/r", "/r");
+  const ig = E.parsePorcelain("!! dist/\0!! .env\0", "/r", "/r");
+  ok(ig.ignored.has("/r/dist") && ig.ignored.has("/r/.env") && !ig.status.size && !ig.dirty.size, "ignored entries are not changes");
   ok(st.status.get("/r/src/a.js") === "M" && st.status.get("/r/new") === "U" && st.status.get("/r/c.js") === "!" && st.dirty.has("/r/src"), "porcelain parse");
 }
 { // code-editor "Run tests for this file": project root + runner per file type (DRY=1 prints the command)

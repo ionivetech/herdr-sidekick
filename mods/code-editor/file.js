@@ -1,11 +1,12 @@
 import { canTest, runTestsFor } from "./tests.js";
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { readTextFile, writeTextFile, theme, settings, window, notify, shared, spaces, exec, home, watchFolder } from "herdr";
 import { jsonRows } from "./json.js";
 import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, loadBlame, blameEntry } from "./history.js";
 import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer } from "./common.js";
 import { symbolsOf } from "./symbols.js";
+import { buildRegex } from "./search.js";
 import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
 const REPLACE_KEY = () => (isMac() ? keyLabel("cmd-alt-f") : keyLabel("ctrl-h")); // Ctrl+Alt is AltGr on Windows
 
@@ -65,7 +66,9 @@ export class FileTab {
     this.outIn.on("submit", (_e, cx) => { const s = this.outlineList()[0]; if (s) this.jumpTo(s.line, cx); });
     this.histOn = false; this.hGit = localStorage.getItem("ce.hist.git") !== "0"; this.hLocal = localStorage.getItem("ce.hist.local") !== "0"; this.entries = []; this.histLoading = false; this.hot = null;
     this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState("file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
+    this.kb = cx.focus_handle(); this.focusN = 0;
     this.boot(cx);
+    cx.timer.every(200, () => this.checkFocus());
     cx.timer.every(2500, (cx) => this.poll(cx));
     // Local files: re-read only when the watcher says this file changed, instead of every 2.5 s.
     if (!this.on) cx.spawn(async (cx) => {
@@ -79,6 +82,15 @@ export class FileTab {
       this.tickBlame(cx);
       if (this.auto && this.dirty && !this.saving && !this.conflict) this.save(cx);
     });
+  }
+
+  // openFile asked for this tab: take the keyboard, so ⌘F and friends work without a click first.
+  checkFocus() {
+    const r = shared("code-editor.focus");
+    if (!r || r.path !== this.path || r.n === this.focusN || this.loading) return;
+    this.focusN = r.n;
+    if (this.find || Date.now() - r.n > 10000) return;
+    if (this.state && !this.preview && !(this.conflicts.length && !this.rawMode)) this.state.focus(); else this.kb.focus();
   }
 
   // Reads the file (or makes its preview); also the Retry of the "Can't open" state.
@@ -120,6 +132,7 @@ export class FileTab {
       const v = this.state.value(), d = v !== this.saved;
       this.lines = (v.match(/\n/g)?.length ?? 0) + 1;
       const moved = this.scan(v);
+      if (this.find) { this.scanFind(v); cx.notify(); }
       if (this.sep && this.preview) this.table = parseTable(v, this.sep);
       if (d !== this.dirty) { this.dirty = d; this.mark(); cx.notify(); } else if (moved || this.preview) cx.notify();
     });
@@ -186,12 +199,12 @@ export class FileTab {
     if (!this.state) return;
     if (!this.find) {
       const input = InputState.new({ placeholder: "Find in file" }), rep = InputState.new({ placeholder: "Replace with" });
-      input.on("change", (_e, cx) => { this.find.hit = 0; this.findNext(0, cx); });
+      input.on("change", (_e, cx) => this.findNext(0, cx));
       input.on("submit", (e, cx) => this.findNext(e?.shift ? -1 : 1, cx));
       rep.on("submit", (e, cx) => (e?.secondary ? this.replaceAll(cx) : this.replaceOne(cx)));
-      this.find = { input, rep, hit: 0, count: 0, replace: false, cs: false, re: false, bad: false };
       const sel = this.state.selected_range(), picked = this.state.value().slice(sel.start, sel.end);
-      if (picked && !picked.includes("\n")) input.set_value(picked);
+      this.find = { input, rep, hit: 0, ms: [], lines: [], at: sel.start, list: VirtualListScrollHandle.new(), replace: false, cs: false, word: false, re: false, bad: false };
+      if (picked && !picked.includes("\n")) { input.set_value(picked); this.findNext(0, cx); }
     }
     if (replace && !this.readonly) this.find.replace = true;
     (replace && this.find.replace ? this.find.rep : this.find.input).focus(); cx.notify();
@@ -199,34 +212,65 @@ export class FileTab {
 
   closeFind(cx) { this.find?.input.release(); this.find?.rep.release(); this.find = null; this.state?.focus(); cx.notify(); }
 
-  // Every match as [start, end], from the find box and the Aa / .* switches.
-  matches(text) {
-    const f = this.find, q = f?.input.value();
+  // The find box as a global regex (same rules as project search), or null when empty or bad.
+  findRx() {
+    const f = this.find, q = f.input.value();
     f.bad = false;
-    if (!q) return [];
-    let rx;
-    try { rx = new RegExp(f.re ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), f.cs ? "gm" : "gim"); } catch { f.bad = true; return []; }
-    const out = [];
-    for (let m = rx.exec(text); m && out.length < 9999; m = rx.exec(text)) {
+    if (!q) return null;
+    try { return buildRegex(q, f); } catch { f.bad = true; return null; }
+  }
+
+  // Every match as [start, end] in f.ms, and the line number of each in f.lines.
+  scanFind(text) {
+    const f = this.find, rx = this.findRx(), ms = [], lines = [];
+    let line = 1, nl = text.indexOf("\n");
+    for (let m = rx?.exec(text); m && ms.length < 9999; m = rx.exec(text)) {
       if (!m[0].length) { rx.lastIndex++; continue; } // an empty match (e.g. ^) would loop forever
-      out.push([m.index, m.index + m[0].length]);
+      while (nl >= 0 && nl < m.index) { line++; nl = text.indexOf("\n", nl + 1); }
+      ms.push([m.index, m.index + m[0].length]); lines.push(line);
     }
-    return out;
+    f.ms = ms; f.lines = lines; f.hit = Math.min(f.hit, ms.length);
   }
 
   findNext(dir, cx) {
     const f = this.find;
-    if (!f || !f.input.value()) { if (f) f.count = 0; cx.notify(); return; }
-    const ms = this.matches(this.state.value());
-    f.count = ms.length;
-    if (ms.length) {
-      const from = this.state.selected_range();
-      let k = dir < 0 ? ms.findLastIndex(([a]) => a < from.start) : ms.findIndex(([a]) => (dir === 0 ? a >= from.start : a >= from.end));
-      if (k < 0) k = dir < 0 ? ms.length - 1 : 0; // wrap around
-      this.state.set_selected_range({ start: ms[k][0], end: ms[k][1] });
-      f.hit = k + 1;
-    }
+    if (!f) return;
+    this.scanFind(this.state.value());
+    const ms = f.ms, cursor = this.state.selected_range().start;
+    if (!ms.length) { f.hit = 0; cx.notify(); return; }
+    // still on the current match: step past it; the cursor was moved: start from there
+    const moved = cursor !== f.at, from = cursor;
+    let k = dir < 0 ? ms.findLastIndex(([a]) => a < from) : ms.findIndex(([a]) => (dir === 0 || moved ? a >= from : a > from));
+    if (k < 0) k = dir < 0 ? ms.length - 1 : 0; // wrap around
+    this.showMatch(k, cx);
+  }
+
+  // Selects match `k`; the editor scrolls to it by itself.
+  showMatch(k, cx) {
+    const f = this.find, [a, b] = f.ms[k];
+    f.hit = k + 1; f.at = a;
+    f.list.scroll_to_item(k, "center");
+    this.state.set_selected_range({ start: a, end: b });
     cx.notify();
+  }
+
+  // The matches as rows, the keyword marked: the editor itself can't paint search highlights.
+  findResults(t) {
+    const f = this.find, text = this.state.value(), mark = mix(t.surface, t.accent, 0.4), mono = settings().font_family;
+    const row = (i) => {
+      const [a, b] = f.ms[i] ?? [0, 0], start = text.lastIndexOf("\n", a - 1) + 1, nl = text.indexOf("\n", a), end = nl < 0 ? text.length : nl;
+      const lead = text.slice(start, end).length - text.slice(start, end).trimStart().length, from = Math.max(start + lead, a - 40), on = i === f.hit - 1;
+      return h_flex().id(String(i)).h(ROW.dense).px(8).gap(8).items_center().cursor_pointer().when(on, (el) => el.bg(mix(t.surface, t.accent, 0.16))).when(!on, (el) => el.hover((x) => x.bg(t.hover)))
+        .child(div().flex_none().w(34).text_right().text_size(TYPE.meta).text_color(t.dim).child(String(f.lines[i] ?? "")))
+        .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().font_family(mono).text_size(TYPE.mono).text_color(t.muted)
+          .child(div().flex_none().child(text.slice(from, a)))
+          .child(div().flex_none().rounded(3).bg(mark).text_color(t.foreground).child(text.slice(a, Math.min(b, end, a + 80))))
+          .child(div().flex_1().min_w(0).truncate().child(text.slice(Math.min(b, end), Math.min(end, b + 120)))));
+    };
+    return div().flex_none().mt(4).h(Math.min(f.ms.length, 6) * ROW.dense).relative().overflow_hidden()
+      .child(v_virtual_list("find-hits", f.ms.length, ROW.dense, (i) => String(i), (range) => Array.from({ length: range.end - range.start }, (_, k) => row(range.start + k)))
+        .on_item_click((key, cx) => this.showMatch(+key, cx)).track_scroll(f.list).absolute().inset_0())
+      .child(Scrollbar.vertical("find-hits").absolute().inset_0());
   }
 
   // The replacement for one match: with .* on, $1 etc. refer to the groups.
@@ -234,27 +278,29 @@ export class FileTab {
   replacement(text, a, b) {
     const f = this.find, r = f.rep.value();
     if (!f.re) return r;
-    try { const rx = new RegExp(f.input.value(), f.cs ? "my" : "imy"); rx.lastIndex = a; const out = text.replace(rx, r); return out.slice(a, out.length - (text.length - b)); } catch { return r; }
+    try { const rx = new RegExp(this.findRx().source, f.cs ? "my" : "imy"); rx.lastIndex = a; const out = text.replace(rx, r); return out.slice(a, out.length - (text.length - b)); } catch { return r; }
   }
 
   replaceOne(cx) {
     const f = this.find;
     if (!f || this.readonly) return;
     const text = this.state.value(), sel = this.state.selected_range();
-    const ms = this.matches(text), hit = ms.find(([a, b]) => a === sel.start && b === sel.end);
+    this.scanFind(text);
+    const hit = f.ms.find(([a, b]) => a === sel.start && b === sel.end);
     // the caret goes after the new text, so "a" → "aa" never matches its own result
-    if (hit) { const rep = this.replacement(text, hit[0], hit[1]); this.state.replace(rep); this.state.set_selected_range({ start: hit[0] + rep.length, end: hit[0] + rep.length }); }
+    if (hit) { const rep = this.replacement(text, hit[0], hit[1]); this.state.replace(rep); this.state.set_selected_range({ start: hit[0] + rep.length, end: hit[0] + rep.length }); f.at = hit[0] + rep.length; }
     this.findNext(hit ? 0 : 1, cx);
   }
 
   replaceAll(cx) {
     const f = this.find;
     if (!f || this.readonly) return;
-    const text = this.state.value(), ms = this.matches(text);
+    const text = this.state.value(); this.scanFind(text);
+    const ms = f.ms;
     let out = "", at = 0, n = ms.length;
     if (f.re) {
       // one native pass: $1 groups work and zero-length patterns (^ to prefix every line) count too
-      let rx; try { rx = new RegExp(f.input.value(), f.cs ? "gm" : "gim"); } catch { return; }
+      const rx = this.findRx(); if (!rx) return;
       n = 0; const r = f.rep.value();
       out = text.replace(rx, (...m) => { n++; const groups = m.slice(1, typeof m[m.length - 1] === "object" ? -3 : -2); return r.replace(/\$(\d{1,2}|&|\$)/g, (_, g) => g === "$" ? "$" : g === "&" ? m[0] : groups[+g - 1] ?? ""); });
     } else { for (const [a, b] of ms) { out += text.slice(at, a) + f.rep.value(); at = b; } out += text.slice(at); }
@@ -263,7 +309,7 @@ export class FileTab {
     this.state.replace(out); // one undo step
     this.state.set_selected_range({ start: 0, end: 0 });
     notify({ title: `Replaced ${n} match${n > 1 ? "es" : ""}`, body: `${keyLabel("cmd-z")} undoes it`, level: "info", timeout: 2000 });
-    f.count = 0; f.hit = 0; cx.notify();
+    this.scanFind(out); f.hit = 0; cx.notify();
   }
 
   // ---- go to a line, merge conflicts, blame -------------------------------------------------
@@ -539,7 +585,7 @@ export class FileTab {
     this.find?.input.release();
     this.outIn?.release();
     this.state?.release();
-    this.hkb.release(); this.hScroll.release();
+    this.kb.release(); this.hkb.release(); this.hScroll.release();
   }
 
   render(cx) {
@@ -547,7 +593,7 @@ export class FileTab {
     const g = this.state && shared("code-editor.goto")?.[this.path];
     if (g && g.n !== this.gotoN) { this.gotoN = g.n; this.goto(g.line, g.sel, cx); }
     const t = palette(theme()), u = ui(t, ICON);
-    const root = v_flex().id("file-tab").size_full().relative().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
+    const root = v_flex().id("file-tab").track_focus(this.kb).size_full().relative().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
       .on_size_change((z, cx) => { if (Math.abs(z.width - this.width) > 40) { this.width = z.width; cx.notify(); } })
       .on_key_down((e, cx) => {
         const k = e.keystroke;
@@ -647,9 +693,9 @@ export class FileTab {
     }
 
     const f = this.find, mono = settings().font_family;
-    const toggle = (id, label, on, tip, flip) => u.button(id, label, (cx) => { flip(); f.hit = 0; this.findNext(0, cx); }, { variant: "ghost", size: "sm", active: on, tip }).px(5).font_family(mono);
+    const toggle = (id, label, on, tip, flip) => u.button(id, label, (cx) => { flip(); this.findNext(0, cx); }, { variant: "ghost", size: "sm", active: on, tip }).px(5).font_family(mono);
     // soft fill, no border; a red border only when the pattern is bad or finds nothing
-    const miss = !!f && (f.bad || (!!f.input.value() && !f.count));
+    const miss = !!f && (f.bad || (!!f.input.value() && !f.ms.length));
     const box = (input, iconName, extra) => h_flex().flex_1().min_w(0).h(ROW.list).pr(3).gap(2).items_center().rounded(RADIUS.control).bg(u.soft)
       .border_1().border_color(input === f.input && miss ? t.danger : u.soft)
       .child(u.ico(iconName, 13).ml(8).text_color(t.dim))
@@ -660,16 +706,17 @@ export class FileTab {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation?.())
       .child(h_flex().gap(2).items_center()
         .when(!this.readonly, (el) => el.child(u.iconButton("f-rep", f.replace ? "chevron-down" : "chevron-right", (cx) => { f.replace = !f.replace; (f.replace ? f.rep : f.input).focus(); cx.notify(); }, { tip: f.replace ? "Hide replace" : `Replace (${REPLACE_KEY()})` })))
-        .child(box(f.input, "search", [toggle("f-cs", "Aa", f.cs, "Match case", () => { f.cs = !f.cs; }), toggle("f-re", ".*", f.re, "Regular expression ($1 works in Replace)", () => { f.re = !f.re; })]))
+        .child(box(f.input, "search", [toggle("f-cs", "Aa", f.cs, "Match case", () => { f.cs = !f.cs; }), toggle("f-w", "ab", f.word, "Whole word", () => { f.word = !f.word; }), toggle("f-re", ".*", f.re, "Regular expression ($1 works in Replace)", () => { f.re = !f.re; })]))
         .when(!!f.input.value(), (el) => el.child(div().flex_none().px(4).text_size(TYPE.meta).text_color(miss ? t.danger : t.dim)
-          .child(f.bad ? "Bad pattern" : f.count ? `${f.hit}/${f.count >= 9999 ? "9999+" : f.count}` : "No results")))
+          .child(f.bad ? "Bad pattern" : f.ms.length ? `${f.hit}/${f.ms.length >= 9999 ? "9999+" : f.ms.length}` : "No results")))
         .child(u.iconButton("f-prev", "arrow-up", (cx) => this.findNext(-1, cx), { tip: "Previous match (⇧Enter)" }))
         .child(u.iconButton("f-next", "arrow-down", (cx) => this.findNext(1, cx), { tip: "Next match (Enter)" }))
         .child(u.iconButton("f-close", "close", (cx) => this.closeFind(cx), { tip: "Close (Esc)" })))
       .when(f.replace && !this.readonly, (el) => el.child(h_flex().gap(4).items_center().pl(ROW.dense + 2)
         .child(box(f.rep, "undo"))
         .child(ghost("f-one", "Replace", "check", (cx) => this.replaceOne(cx), { keep: true, tip: "Replace this match and go to the next (Enter)" }))
-        .child(ghost("f-all", f.count ? `All ${f.count}` : "All", "check", (cx) => this.replaceAll(cx), { keep: true, tip: `Replace every match (${keyLabel("cmd-enter")}). ${keyLabel("cmd-z")} undoes it.` }))));
+        .child(ghost("f-all", f.ms.length ? `All ${f.ms.length}` : "All", "check", (cx) => this.replaceAll(cx), { keep: true, tip: `Replace every match (${keyLabel("cmd-enter")}). ${keyLabel("cmd-z")} undoes it.` }))))
+      .when(!!f && f.ms.length > 0, (el) => el.child(this.findResults(t)));
     const resolver = this.conflicts.length > 0 && !this.rawMode && !this.on && !this.picture && !this.preview;
     const main = v_flex().size_full().min_w(0).min_h(0).relative().child(resolver ? this.conflictView(t, ghost, u) : body)
       .when(!!findBar && !this.preview, (el) => el.child(findBar));

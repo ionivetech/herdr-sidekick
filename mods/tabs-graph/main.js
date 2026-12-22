@@ -193,10 +193,10 @@ export default class Tabs extends View {
       .on_size_change((z, cx) => { const n = z.width / (settings().zoom || 1) < 900; if (n !== this.narrow) { this.narrow = n; cx.notify(); } })
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      // The shown space as a picker, like an editor's project name: opens Projects under the pointer.
+      // The shown space as a picker, like an editor's project name: opens Projects right under itself.
       .child(h_flex().id("project").h(28).pl(5).pr(7).gap(7).flex_none().items_center().rounded(RADIUS.control).text_size(TYPE.body).text_color(t.foreground)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop).tooltip(`Switch space  ${keyOf("mod.open:projects")}`.trim())
-        .on_click(() => openOverlay({ mod: "projects", kind: "popup", width: 640, height: 0.6 }))
+        .hover(s => s.bg(t.hover)).on_mouse_down("left", (e, cx) => { stop(e, cx); const p = e.position, l = e.local_position; this.under = e.bounds ? { x: e.bounds.x, y: e.bounds.y + e.bounds.height + 4 } : l ? { x: p.x - l.x, y: p.y - l.y + 32 } : p; }).tooltip(`Switch space  ${keyOf("mod.open:projects")}`.trim())
+        .on_click(() => openOverlay({ mod: "projects", kind: "popup", width: 460, height: 420, at: this.under ?? "pointer" }))
         .child(space ? avatar(space) : svg("mods/projects/icons/folder.svg").size(ICO.ui).text_color(t.dim))
         .child(div().max_w(this.narrow ? 120 : 200).truncate().font_semibold().child(space?.name ?? "No space"))
         .when(!this.narrow && !!space?.branch, el => el.child(div().max_w(140).truncate().text_color(t.dim).child(space.branch)))

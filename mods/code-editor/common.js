@@ -80,6 +80,7 @@ export function findOwnTab(mod, paneId, name, taken) {
 export function openFile(root, on, path, line, space, sel = null) {
   const name = baseName(path), id = openTabs()[path];
   if (line) patch("code-editor.goto", path, { line, sel, n: Date.now() });
+  setShared("code-editor.focus", { path, n: Date.now() });
   if (liveTab(id, "code-editor")) run("tab.select", { id });
   else run("tab.new", { name, mod: "code-editor", props: { file: path, root, on, line: line ?? null, sel }, ...(space ? { space } : {}) });
 }

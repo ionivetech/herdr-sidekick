@@ -8,8 +8,8 @@
     "kind": "popup",
     "at": "top",
     "offset": 40,
-    "width": 640,
-    "height": 0.6
+    "width": 460,
+    "height": 420
   },
   "palette": [
     {
