@@ -6,8 +6,9 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, props, spaces, panes, focused, exec, readTextFile, run, shared, setShared, settings, notify, window } from "herdr";
-import { tilde, ui, palette, mix, G, GT, TYPE, ROW, RADIUS, ICO, listKeys, splitState, shx, fwd } from "./ui.js";
+import { tilde, ui, palette, mix, G, GT, TYPE, ROW, RADIUS, ICO, listKeys, splitState, shx, fwd, localStore } from "./ui.js";
 import { parseSpec } from "./yaml.js";
+import { newRequest, curlCommand, fromOperation, sharedStore, migrate, resanitize } from "./reqlib.js";
 import { METHODS, model, params, requestBodies, responses, typeLabel, children, deref, lineOf } from "./model.js";
 
 // JSON text of an example, cut at ~20 KB: YAML aliases can nest a tiny file into billions of nodes.
@@ -70,6 +71,9 @@ export function openTab(file, root, on, sel) {
 
 export default class ApiDocs extends View {
   init(_p, cx) {
+    this.store = localStore(cx);
+    const store = sharedStore(shared, setShared); // requests an older API Client left in this mod's storage
+    migrate(localStorage, store); resanitize(store);
     const p = props()?.api;
     this.tab = !!p; this.q = ""; this.shut = new Set(["#schemas"]); this.open = new Set(); this.doc = null; this.loading = true;
     this.search = InputState.new({ placeholder: p ? "Filter endpoints and schemas…" : "Filter endpoints…" });
@@ -81,13 +85,18 @@ export default class ApiDocs extends View {
     this.search.on("submit", (_e, cx) => this.enterNav(this.ks.sel, cx)); // Enter may reach the input instead of the key handler
     if (this.tab) {
       this.file = p.file; this.root = p.root; this.on = p.on; this.sel = p.sel ?? null; this.selN = shared(SEL)?.n ?? 0;
-      this.splitSt = splitState("api-nav", 320); // nav | detail, draggable and foldable
+      this.splitSt = splitState(this.store, "api-nav", 320); // nav | detail, draggable and foldable
       cx.spawn(async (cx) => { await this.reload(); cx.notify(); });
       // follow edits to the file while this tab is the one on screen
       cx.timer.every(3000, (cx) => { if (window()?.active !== false && this.isShown()) cx.spawn(async (cx) => { if (await this.reload(true)) cx.notify(); }); });
     } else {
       this.files = []; this.root = null; this.on = null; this.file = null; this.key = null;
       cx.timer.every(1500, (cx) => this.follow(cx));
+      // another mod asks for an endpoint: shared("api.find") = { query, n }. An old one is not replayed.
+      const find = shared("api.find");
+      this.findN = find && Date.now() - find.n > 10000 ? find.n : null;
+      cx.timer.every(300, (cx) => this.takeFind(cx));
+      this.takeFind(cx);
       this.follow(cx);
     }
   }
@@ -95,6 +104,12 @@ export default class ApiDocs extends View {
   isShown() {
     const s = spaces().find((x) => x.active), t = s?.tabs?.find((x) => x.active);
     return !!t && t.name === tabName(this.file) && panes().some((p) => p.tab === t.id && p.mod === "api-docs");
+  }
+
+  takeFind(cx) {
+    const f = shared("api.find");
+    if (!f || f.n === this.findN) return;
+    this.findN = f.n; this.q = String(f.query ?? ""); this.ks.sel = null; this.search.set_value(this.q); cx.notify();
   }
 
   // Panel: when the folder you work in changes, look for spec files again.
@@ -109,7 +124,7 @@ export default class ApiDocs extends View {
       if (this.key !== key) return;
       const [root, ...files] = (r?.stdout ?? "").split("\n").filter(Boolean);
       this.root = fwd(root, w.on) ?? w.dir; this.on = w.on; this.files = files;
-      const remembered = localStorage.getItem(`api.file:${this.root}`);
+      const remembered = this.store.getItem(`api.file:${this.root}`);
       this.file = files.includes(remembered) ? remembered : files[0] ?? null;
       await this.reload();
       this.loading = false; cx.notify();
@@ -126,7 +141,7 @@ export default class ApiDocs extends View {
   }
 
   pickFile(f, cx) {
-    this.file = f; this.menu = false; localStorage.setItem(`api.file:${this.root}`, f);
+    this.file = f; this.menu = false; this.store.setItem(`api.file:${this.root}`, f);
     cx.spawn(async (cx) => { await this.reload(); cx.notify(); });
   }
 
@@ -153,6 +168,19 @@ export default class ApiDocs extends View {
     else run("tab.new", { name: baseName(path), mod: "code-editor", props: { file: path, root: this.root, on: this.on, line } });
   }
 
+  // The chosen endpoint as a request for the API Client (the requests mod) and for curl.
+  asRequest(o) {
+    const { spec, m } = this.doc, body = requestBodies(spec, o)?.contents[0];
+    const req = fromOperation({ method: o.method, path: o.path, server: m.servers[0], params: params(spec, o), body: body ? body.example ?? {} : null, type: body?.type, name: "" });
+    return (o.op.security ?? spec.security ?? []).length ? newRequest({ ...req, auth: { type: "bearer", token: "{{TOKEN}}" } }) : req;
+  }
+  openRequests(req = null) {
+    const root = this.root;
+    if (req) setShared("requests.open", { req, root, n: Date.now() });
+    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "API Client" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
+    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "API Client", mod: "requests", props: { requests: { root, req } } });
+  }
+
   // ---- shared pieces ----------------------------------------------------------------------------
   // A method as a tinted pill: one width everywhere, monospace, the colour as text.
   badge(t, method) {
@@ -166,7 +194,7 @@ export default class ApiDocs extends View {
   // One fixed-height virtual list (hundreds of endpoints); rows carry no handlers, clicks come through on_item_click.
   // The panel lists endpoints only; the big tab also lists the schemas.
   nav(t, u) {
-    const m = this.doc.m, words = this.q.trim().toLowerCase().split(/\s+/).filter(Boolean), rh = this.tab ? ROW.big : ROW.list;
+    const m = this.doc.m, words = this.q.trim().toLowerCase().replace(/:(\w+)/g, "{$1}").split(/\s+/).filter(Boolean), rh = this.tab ? ROW.big : ROW.list;
     const hit = (s) => words.every((w) => s.toLowerCase().includes(w)), open = (k) => !this.shut.has(k) || words.length > 0;
     const rows = [], kf = this.kb.is_focused?.();
     for (const tag of m.tags) {
@@ -288,10 +316,14 @@ export default class ApiDocs extends View {
     const { spec, m } = this.doc, mono = settings().font_family;
     const col = (id) => v_flex().id(id).flex_1().min_w(0).h_full().overflow_y_scrollbar().px(GT).py(GT).text_size(TYPE.body);
     const body = col("api-detail");
-    const actions = h_flex().gap(4).child(u.button("api-open", "Open in file", () => this.openInFile(), { variant: "ghost", size: "sm", icon: "open" }));
+    const actions = h_flex().flex_wrap().gap(4).child(u.button("api-open", "Open in file", () => this.openInFile(), { variant: "ghost", size: "sm", icon: "open" }));
+    const op = m.ops.find((x) => x.key === this.sel);
+    if (op) actions
+      .child(u.button("api-curl", "Copy curl", (cx) => this.copy(curlCommand(this.asRequest(op)), "curl command", cx), { variant: "ghost", size: "sm", icon: "copy", tip: "Placeholders become $variables" }))
+      .child(u.button("api-try", "Try it", () => this.openRequests(this.asRequest(op)), { variant: "primary", size: "sm", tip: "Open this endpoint in the API Client and send it" }));
     if (this.sel?.startsWith("schema ")) {
       const name = this.sel.slice(7), s = (m.v2 ? spec.definitions : spec.components?.schemas)?.[name];
-      return body.child(h_flex().gap(10).items_center().child(div().flex_1().font_family(mono).text_size(TYPE.tab).font_semibold().child(name)).child(actions))
+      return body.child(h_flex().flex_wrap().gap(10).items_center().child(div().flex_1().min_w(180).font_family(mono).text_size(TYPE.tab).font_semibold().child(name)).child(actions))
         .when(!!s?.description, (el) => el.child(div().mt(6).text_color(t.muted).whitespace_normal().child(s.description)))
         .child(this.section(t, "Fields")).child(this.schemaBlock(t, u, spec, s, `s:${name}`))
         .when(s?.example != null, (el) => el.child(this.section(t, "Example")).child(this.example(t, u, mono, s.example, "application/json", "ex-s")));
@@ -308,7 +340,8 @@ export default class ApiDocs extends View {
     const codeColor = (c) => (c.startsWith("2") ? t.success : c.startsWith("3") ? t.info : c.startsWith("4") ? t.warning : c.startsWith("5") ? t.danger : t.muted);
     const wide = !!this.wide; // 3 columns: nav | what to send | examples and responses
     const head = [
-      h_flex().gap(10).items_center().child(this.badge(t, o.method)).child(div().flex_1().min_w(0).font_family(mono).text_size(TYPE.tab).font_semibold().whitespace_normal().child(o.path)).child(actions),
+      // narrow (a side panel open): the actions drop to their own line instead of squeezing the path
+      h_flex().flex_wrap().gap(10).items_center().child(this.badge(t, o.method)).child(div().flex_1().min_w(180).font_family(mono).text_size(TYPE.tab).font_semibold().whitespace_normal().child(o.path)).child(actions),
       o.summary ? div().mt(8).text_size(TYPE.title).text_color(t.foreground).child(o.summary) : null,
       h_flex().mt(4).gap(10).items_center().text_size(TYPE.meta).text_color(t.dim).child(o.tag).when(!!o.id, (el) => el.child(div().font_family(mono).child(o.id))).when(o.deprecated, (el) => el.child(u.pill("deprecated", { color: t.warning }))),
       o.op.description ? div().mt(12).text_color(t.muted).whitespace_normal().child(o.op.description) : null,
@@ -350,9 +383,10 @@ export default class ApiDocs extends View {
     // panel header: which spec file (a picker when there are several)
     const fileMenu = !this.tab && this.files?.length > 1 ? u.dropdown("api-file", "api", this.files.map((f) => ({ id: f, label: f, on: f === this.file, onClick: (cx) => this.pickFile(f, cx) })), this.menu, (v, cx) => { this.menu = v; cx.notify(); }, { label: baseName(this.file ?? ""), tip: "Another spec file", w: 320 }) : null;
     const retry = (cx) => { if (this.tab) cx.spawn(async (cx) => { await this.reload(); cx.notify(); }); else this.follow(cx, true); };
-    const head = u.header({ id: "api-hdr", title: this.doc?.m?.title || "API", tip: this.file ? tilde(this.file.startsWith("/") ? this.file : `${this.root}/${this.file}`) : "",
+    const head = u.header({ id: "api-hdr", title: this.doc?.m?.title || "API Specs", tip: this.file ? tilde(this.file.startsWith("/") ? this.file : `${this.root}/${this.file}`) : "",
       subtitle: this.file ? `${this.file}${this.doc?.m?.version ? ` · v${this.doc.m.version}` : ""}` : this.root ? tilde(this.root) : "",
       actions: [fileMenu, !this.tab && this.file ? u.openBig("api-big", () => openTab(this.file, this.root, this.on, null), "Open this API in a tab") : null,
+        !this.tab ? u.button("api-rq", "API Client", () => this.openRequests(), { variant: "secondary", size: "sm", tip: "Call an API, like Postman or Bruno" }) : null,
         u.iconButton("api-refresh", "refresh", retry, { tip: "Read again", loading: this.loading })].filter(Boolean) });
     if (!this.tab) {
       root.child(head);

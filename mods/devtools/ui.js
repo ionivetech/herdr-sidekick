@@ -38,7 +38,7 @@
 //   room         openBig(): ⤢ "Open in a tab" in a panel header; split(): list | detail you can drag or fold
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
-import { home, run, exec, window, settings, keys } from "herdr";
+import { home, run, exec, window, settings, keys, shared, setShared, notify } from "herdr";
 
 export const G = 14; // the panel's left/right gutter: everything lines up on it
 export const TYPE = { meta: 11, body: 12.5, mono: 12, title: 13, tab: 15, hero: 17 };
@@ -49,10 +49,39 @@ export const ICO = { ui: 14, file: 16, inline: 12 };
 // Design-system icons (severity, maximize…) live with ui.js in git-panel, so every mod can use them.
 export const DS = (n) => `mods/git-panel/icons/${n}.svg`;
 
-// Width of a list | detail split, remembered per key. Keep the object on the view; u.split() draws it.
-export function splitState(key, w = 320) {
-  const saved = +(localStorage.getItem(`split:${key}`) ?? NaN);
-  return { key, w: Number.isFinite(saved) ? saved : w, drag: false, folded: localStorage.getItem(`split:${key}:fold`) === "1" };
+// localStorage that stays in this mod. Herdr picks the store at call time, and a continuation that init() started
+// without first waiting on the host (await null, a cached shellKind) runs under ANOTHER mod's store, as does all
+// that follows it. So: a marker tells whether the current store is ours; if not, serve reads from memory and hold
+// writes for a timer registered here, which always runs as us. Call it in init(), before any await.
+export function localStore(cx) {
+  let me = localStorage.getItem("sk.id");
+  if (!me) localStorage.setItem("sk.id", (me = `${Date.now()}.${Math.random()}`));
+  const ours = () => localStorage.getItem("sk.id") === me;
+  const mem = new Map(), dirty = new Set();
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); mem.set(k, localStorage.getItem(k)); }
+  const flush = () => {
+    if (!dirty.size || !ours()) return;
+    for (const k of dirty) if (mem.has(k)) localStorage.setItem(k, mem.get(k)); else localStorage.removeItem(k);
+    dirty.clear();
+  };
+  cx.timer.every(500, flush);
+  return {
+    getItem: (k) => {
+      if (!ours()) return mem.get(k) ?? null;
+      flush();
+      const v = localStorage.getItem(k);
+      if (v === null) mem.delete(k); else mem.set(k, v);
+      return v;
+    },
+    setItem: (k, v) => { mem.set(k, String(v)); dirty.add(k); flush(); },
+    removeItem: (k) => { mem.delete(k); dirty.add(k); flush(); },
+  };
+}
+
+// Width of a list | detail split, remembered per key in `store` (localStore). Keep the object on the view; u.split() draws it.
+export function splitState(store, key, w = 320) {
+  const saved = +(store.getItem(`split:${key}`) ?? NaN);
+  return { store, key, w: Number.isFinite(saved) ? saved : w, drag: false, folded: store.getItem(`split:${key}:fold`) === "1" };
 }
 
 // Keyboard for a list held on a view: `holder.sel` is the selected index (null: none yet).
@@ -206,11 +235,12 @@ export function ui(t0, iconPath) {
   const segmented = tabs; // old name
 
   // Group heading: sentence case, dim, count, an action on the right; `open` puts a fold chevron first.
-  const section = (title, { count: n, action, id, onClick, open } = {}) => h_flex().id(id ?? `sec-${title}`).flex_none().h(ROW.list).px(G).gap(6).items_center()
+  // `strong`: a heading that has to stand out from its rows (bold, foreground, the count in a pill)
+  const section = (title, { count: n, action, id, onClick, open, strong } = {}) => h_flex().id(id ?? `sec-${title}`).flex_none().h(ROW.list).px(G).gap(6).items_center()
     .when(!!onClick, (el) => el.cursor_pointer().on_click((_e, cx) => onClick(cx)))
     .when(open !== undefined, (el) => el.child(ico(open ? "chevron-down" : "chevron-right", ICO.inline).text_color(t.dim)))
-    .child(div().flex_none().text_size(TYPE.meta).font_medium().text_color(t.dim).child(String(title)))
-    .when(n != null, (el) => el.child(div().text_size(TYPE.meta).text_color(t.dim).child(String(n))))
+    .child(div().flex_none().text_size(strong ? TYPE.body : TYPE.meta).when(!!strong, (x) => x.font_semibold()).when(!strong, (x) => x.font_medium()).text_color(strong ? t.foreground : t.dim).child(String(title)))
+    .when(n != null, (el) => el.child(div().text_size(TYPE.meta).text_color(t.dim).when(!!strong, (x) => x.px(6).rounded(8).bg(soft).text_color(t.muted)).child(String(n))))
     .child(div().flex_1()).when(!!action, (el) => el.child(action));
 
   // Nothing to show: one calm line, one hint, maybe one action.
@@ -311,7 +341,7 @@ export function ui(t0, iconPath) {
   const openBig = (id, onClick, tip = "Open in a tab") => button(id, null, (cx) => { onClick(cx); run("layout.hide", { id: "panel" }); }, { variant: "ghost", size: "sm", tip }).child(dsIco("maximize", 13));
   // list | detail you can drag (the bar) or fold (double-click the bar, or a header button calling st.folded = !st.folded).
   const split = (id, st, left, right, { min = 200, max = 720 } = {}) => {
-    const save = () => { localStorage.setItem(`split:${st.key}`, String(Math.round(st.w))); localStorage.setItem(`split:${st.key}:fold`, st.folded ? "1" : "0"); };
+    const save = () => { st.store.setItem(`split:${st.key}`, String(Math.round(st.w))); st.store.setItem(`split:${st.key}:fold`, st.folded ? "1" : "0"); };
     return h_flex().id(id).size_full().min_w(0)
       .on_mouse_move((e, cx) => { if (!st.drag) return; if (e.pressed_button !== "left") { st.drag = false; save(); return; } st.w = Math.max(min, Math.min(max, e.local_position.x)); cx.notify(); })
       .on_mouse_up("left", () => { if (st.drag) { st.drag = false; save(); } })
@@ -391,3 +421,23 @@ export function keyOf(action) {
   return b ? keyLabel(b.keys) : "";
 }
 
+
+// ---- Handing text to an agent ----------------------------------------------------------------
+// Secrets and personal data are masked before any text leaves the panel it came from.
+export function maskSecrets(text) {
+  return String(text ?? "")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[private key masked]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]{8,}/g, "$1 ***")
+    .replace(/\b(eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|sk-[\w-]{12,}|gh[pousr]_\w{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,})/g, "***")
+    .replace(/(:\/\/)[^/@\s:]+:[^/@\s]+@/g, "$1***@")
+    .replace(/((?:authorization|token|secret|passw(?:or)?d|pwd|api[-_]?key|cookie|session(?:[-_]?id)?|signature|private[-_]?key)[\w-]*["']?\s*[:=]\s*["']?)(?!\*\*\*|Bearer |Basic |\{\{|\$)[^\s"'&,;]+/gi, "$1***")
+    .replace(/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, "[email]")
+    .replace(/(?<![\w.])(\+\d[\d -]{8,16}\d|\d{10,17})(?![\w.])/g, "[number]"); // phone, NIK, card, account
+}
+// Puts `text` in the space's Notes with the send choice open: nothing reaches an agent without that click.
+export function toAgent(text, space) {
+  const item = { n: Date.now(), space, t: maskSecrets(text).slice(0, 4000), ask: true };
+  // the last ten wait in a queue, so a second one is not lost while Notes is not on screen
+  setShared("notes.add", { ...item, q: [...(shared("notes.add")?.q ?? []).slice(-9), item] });
+  notify({ title: "Added to Notes", body: "Open Notes and choose where to send it", level: "info", timeout: 2500 });
+}

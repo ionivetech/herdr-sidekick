@@ -51,13 +51,13 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 - **Panel switch and keys:**
   - Clicking a segment opens that panel; clicking the open one hides the panel.
   - ⌘⇧G/E/R/N/A (Alt+Shift+G/E/R/N/A on Windows and Linux) toggle Git/Explorer/Dev/Notes/API and put the keyboard on that panel's list (`shared("panel.focus")`).
-  - Key hints in the panels come from `keys()`, formatted per platform (`keyLabel`/`keyOf` in `ui.js`): ⇧⌘P on macOS, Ctrl+Shift+P elsewhere. Off macOS the mods treat Ctrl as ⌘ (Ctrl+S saves, Ctrl+F finds).
+  - Key hints in the panels come from `keys()`, formatted per platform (`keyLabel`/`keyOf` in `ui.js`): ⇧⌘P on macOS, Ctrl+Shift+P elsewhere. Off macOS the mods treat Ctrl as ⌘ (Ctrl+S saves, Ctrl+G finds).
   - The palette entries "Open … panel" only open.
   - The open panel is remembered per space.
   - ⤢ "Open in a tab" opens the big tab and hides the panel, so the tab gets the full width.
 - **Lists:** ↑↓, Home/End, ↵ opens, Esc leaves.
 - **Destructive actions:** one click arms a red "Confirm …" button; the second click acts. Quick-to-redo deletes act at once and show an 8 s Undo bar.
-- **Space switcher (⌘E)**, a 640 px popup:
+- **Space switcher (⌘E)**, a 460 × 420 px popup (under its button when clicked; "Open folder…" stays below the list):
   - Pinned, open spaces, and recent repos (30 at most, missing folders hidden). Type to filter, or paste a path to open it.
   - Pin and × show on the selected row.
   - Header 52 px; key-cap hints in the footer.
@@ -74,10 +74,10 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - **Compare** lists files that differ from any branch (remembered per repo) and marks hard and possible conflicts.
   - **Review agent changes** compares against a baseline snapshot taken when an agent starts working.
 - **Explorer:**
-  - Lazy tree with faint indent guides; the selected folder's guides are stronger.
+  - Lazy tree with faint indent guides; the selected folder's guides are stronger. Git-ignored entries are faded.
   - Status colour plus letter per file; a dot marks unsaved edits.
   - ⇧F10 or ⌘. opens row actions.
-  - File tabs have a segmented breadcrumb, a floating find card at the top right, an outline with kind icons, blame, a history split and a conflict resolver.
+  - File tabs have a segmented breadcrumb, a floating find card at the top right (while it has matches, a read-only view marks them all in the code), an outline with kind icons, blame, a history split and a conflict resolver.
 - **Dev:**
   - Tasks with a folded Environment section; a running task has a pulsing green dot.
   - Ports in monospace accent; Stop asks first.
@@ -85,9 +85,11 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 - **API:**
   - Endpoints with 44 px tinted method pills (GET info, POST success, PUT/PATCH warning, DELETE danger, shown as "DEL").
   - The tab shows parameters, the body, example cards with Copy and JSON colours, and response-code pills; three columns above 1100 px.
+- **Links between mods:** Dev (failed task, problem) and Git (line comments) send to Notes; Notes drafts the Git commit message; the editor filters the API panel; Try it and Ports Test open the API Client; the `.env` choice is shared by Dev and the client (`env.selected`, keyed by repo top); a refused send offers Open Dev tasks.
+- **Narrow panes:** Commit and Review stack the file list above the diff.
 - **Notes:**
   - A per-space checklist where done items are struck through.
-  - Scratch is a folded section, at most 3 rows tall.
+  - Scratch is a folded section, at most 3 rows tall. Notes untouched for 7 days move to Trash.
   - Notes go to the running agent, or to a new Claude/Codex tab.
 - **AI usage:** the hover card shows per-window bars with a 1×8 px pace tick at elapsed %, a status line (Ahead of pace / On pace / Plenty left, plus the reset time) and a 24 h sparkline (96 × 15-min buckets in localStorage).
 
@@ -111,6 +113,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
       - `ai-usage`: ai-usage, 300 px
 - **Mods:**
   - In the layout: tabs-graph, git-panel, code-editor, devtools, notes, api-docs, ai-usage.
+  - `requests` is not in the layout: it opens as a tab named "API Client" (button or "Try it" in the API panel, "Test" on a port in Dev, or the palette). Keys under `mod:requests`: ⌘↵ send, ⌥⌘N new, ⌥⌘E environments. Its `lib.js` is copied to `api-docs/reqlib.js`.
   - Overlays: `projects` (space switcher), `quick-open`, `scratch`.
   - `pane-header`: a copy of Herdr's `pane` header mod, set as the main tab pane's header. A mod pane shows its tab's name instead of the mod ID.
   - `devicons` (file icons).
@@ -125,13 +128,15 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
   - `~/.claude/herdr-usage.json`, written by the statusline snippet in `extras/`.
   - `~/.codex/sessions/**/rollout-*.jsonl`.
   - `~/.local/share/herdr-notes/` (recent folders, pins, scratch notes).
-- **No network calls by the mods.** Git fetch, pull and push happen only on click.
+- **Network:** only the API Client's `curl` when a request is sent, and git fetch, pull and push on click.
+- **Storage:** mods read and write `localStorage` only through `localStore(cx)` (`ui.js`), which keeps a call that Herdr attributes to another mod out of that mod's store. API Client requests live in `shared`, redacted; on first run it recovers requests that earlier builds left in other mods' stores (those files are not changed).
 - **Keys:** `keys.json` (macOS) binds:
   - ⌘E projects, ⌘O quick-open, ⌘⇧O scratch, ⌘⇧F find;
   - ⌘⇧G/E/R/N/A → `tabs-graph.panel-*`;
   - ⌥⌘B `layout.toggle:panel`;
-  - ⌘1–9 spaces, ⌃1–9 tabs.
-- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
+  - ⌘1–9 spaces, ⌃1–9 tabs;
+  - under `mod:code-editor` only: ⌘G find, ⌥⌘F replace, ⌥⌘O outline, ⌘⇧V preview → `code-editor.*` (the editor would otherwise swallow keys).
+- **Keys on Windows and Linux:** `extras/keys-windows-linux.json` binds the same commands to Alt+Shift+P/O/S/F, Alt+Shift+G/E/R/N/A, Alt+Shift+B, Alt+1–9 spaces and Ctrl+1–9 tabs, plus Ctrl+G, Ctrl+H and Ctrl+Shift+V under `mod:code-editor`. It avoids Ctrl+letters (terminal programs use them) and Ctrl+Alt (AltGr on Windows).
 
 ## Watch out
 
@@ -145,6 +150,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
 
 ## Done when
 
+- Every `extras/*.test.mjs` and `mods/devtools/parse.test.mjs` passes, and `herdr-app check` passes for all 13 mods.
 - `node extras/self-check.mjs` prints `self-check ok`. It covers syntax, status/diff parsers, YAML/OpenAPI, word-diff pairing, and 4.5:1 colour contrast.
 - `herdr-app check mods/<each>` passes, and `herdr-app status` shows `"errors": []` with the layout active.
 - ⌘⇧G opens Git with the keyboard on Changes. Space stages the selected file, and the commit box is at the bottom.

@@ -1,11 +1,13 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, panes, spaces, shared, setShared, run, theme, settings, window, notify, appHome, writeTextFile, readTextFile } from "herdr";
-import { palette, ui, GT, TYPE, ICO, RADIUS, ROW as UROW, unix } from "./ui.js";
+import { palette, ui, GT, TYPE, ICO, RADIUS, ROW as UROW, unix, shx } from "./ui.js";
 import { partialPatch, parseConflicts, resolveConflict } from "./patch.js";
 import { parseDiff, hunkLabel, CODE, CODE_ROW, CODE_LH } from "./difftext.js";
 import { langOf, codeColors, pieces, spanOf, BUDGET } from "./syntax.js";
 import { fileIcon } from "./lib.js";
+import { friendly, markerFiles, saveForUndo, stateOf, undoDiscard } from "./guard.js";
+import { startComment, commentBar } from "./comments.js";
 
 export { parseDiff };
 
@@ -18,7 +20,7 @@ const REG = "git-panel.diffs";
 // G: a line-number gutter (its first BAR px are the change bar); SIGN: the unified +/− column; TOOLBAR: a big tab's top bar
 const G = 56, CW = CODE.cw, ROW = CODE_ROW, CAP = 600, BAR = 3, SIGN = 14, TOOLBAR = 40;
 const baseName = (p) => p.slice(p.lastIndexOf("/") + 1);
-const msgOf = (r) => (r.stderr || r.stdout || `git exited ${r.code}`).trim().split("\n").slice(-3).join("\n");
+const msgOf = friendly;
 
 const keyOf = (s) => [s.kind, s.ref ?? "", s.path].join("|");
 
@@ -74,7 +76,7 @@ export class DiffTab {
   init(cx, p) {
     // embedded: drawn inside another tab (Compare), so it is never "the tab that shows this diff"
     this.spec = p.diff; this.paneId = p.pane; this.embedded = !!p.embedded; this.kb = cx.focus_handle(); this.armed = false; this.paneTitle = p.diff.title; this.id = null; this.tries = p.embedded ? Infinity : 0; this.resolveTab();
-    this.sel = new Set(); this.anchor = null; this.lang = langOf(p.diff.path);
+    this.noteBox = null; this.undo = null; this.sel = new Set(); this.anchor = null; this.lang = langOf(p.diff.path);
     this.mode = null; this.wrap = true; this.full = false; this.limit = CAP; this.width = 1100; this.raw = null; this.parsed = null; this.error = null; this.loading = true;
     if (!p.embedded) cx.timer.every(1000, () => this.resolveTab()); // embedded copies are made per selection: no timer to pile up
     cx.spawn(async (cx) => { await this.load(); this.loading = false; cx.notify(); });
@@ -132,20 +134,41 @@ export class DiffTab {
   discardLines(cx) {
     const p = this.raw && this.spec.kind === "unstaged" && partialPatch(this.raw, this.sel, true);
     this.armed = false;
-    if (p) this.applyPatch(p, true, cx, false);
+    if (p) this.applyPatch(p, true, cx, false, true);
+  }
+
+  comment(cx) {
+    const ys = this.parsed.rows.flatMap((x) => [x.L, x.R]).filter((y) => y && this.sel.has(y.k));
+    if (!ys.length) return;
+    const nums = ys.map((y) => y.n);
+    startComment(this, this.spec.root, { path: this.spec.path, from: Math.min(...nums), to: Math.max(...nums), code: ys.map((y) => y.s).join("\n") }, cx);
   }
 
   clearSel(cx) { this.sel = new Set(); this.anchor = null; this.armed = false; cx.notify(); }
 
-  async applyPatch(patch, reverse, cx, cached = true) {
+  sh(script, args) { return shx(["-c", script, "_", ...args], { cwd: this.spec.root, on: this.spec.on, timeout: 30000 }); }
+
+  async undoLast(cx) {
+    const undo = this.undo;
+    if (!undo || this.applying) return;
+    this.undo = null; this.applying = true; cx.notify();
+    try { this.note = await undoDiscard((a, b) => this.sh(a, b), undo); } catch (e) { this.note = String(e?.message ?? e); }
+    this.raw = null; await this.load(); this.applying = false; cx.notify();
+  }
+
+  async applyPatch(patch, reverse, cx, cached = true, keep = false) {
     const s = this.spec;
     if (this.applying) return;
     this.applying = true; cx.notify();
     const tmp = `${appHome()}/.hunk-${Date.now()}.patch`;
     try {
       await writeTextFile(tmp, patch, null);
+      const sh = (a, b) => this.sh(a, b), id = String(Date.now());
+      this.undo = null;
+      if (keep) await saveForUndo(sh, s.path, id); // throws: nothing is discarded without a copy
       const r = await exec("git", ["-c", "core.fsmonitor=false", "apply", ...(cached ? ["--cached"] : []), "--recount", "--whitespace=nowarn", ...(reverse ? ["-R"] : []), tmp], { cwd: s.root });
       this.note = r.code === 0 ? null : msgOf(r);
+      if (r.code === 0 && keep) this.undo = { path: s.path, id, after: await stateOf(sh, s.path) };
       if (r.code === 0 && s.kind === "untracked") { // now in the index: from here on it is a working-tree diff
         const reg = { ...(shared(REG) ?? {}) }; delete reg[keyOf(s)];
         this.spec = { ...s, kind: "unstaged", status: "A", label: "Changes" };
@@ -205,6 +228,7 @@ export class DiffTab {
     if (this.applying) return;
     this.applying = true; cx.notify();
     try {
+      if ((await markerFiles((a, b) => this.sh(a, b), [s.path])).length) { this.note = "It still has conflict markers, so it was not staged."; this.ctext = undefined; await this.loadConflict(); this.applying = false; cx.notify(); return; }
       const r = await exec("git", ["-c", "core.fsmonitor=false", "add", "-A", "--", s.path], { cwd: s.root, on: s.on });
       this.note = r.code === 0 ? null : msgOf(r);
       if (r.code === 0) notify({ title: "Marked resolved", body: s.path, level: "success", timeout: 2000 });
@@ -268,8 +292,8 @@ export class DiffTab {
 
   render(cx) {
     const t = palette(theme()), mono = settings().font_family, s = this.spec, pd = this.parsed;
-    const root = v_flex().id("diff-tab").size_full().relative().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
-      .on_size_change((z, cx) => { if (Math.abs(z.width - this.width) > 40) { this.width = z.width; cx.notify(); } })
+    const root = v_flex().id("diff-tab").size_full().min_w(0).overflow_hidden().relative().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
+      .on_size_change((z, cx) => { const w = z.width / (settings().zoom || 1); if (Math.abs(w - this.width) > 40) { this.width = w; cx.notify(); } })
       .track_focus(this.kb).on_key_down((e, cx) => { if (e.keystroke === "escape" && this.sel.size) { this.clearSel(cx); cx.stop_propagation?.(); } });
     const u = ui(t, (n) => `mods/git-panel/icons/${n}.svg`);
 
@@ -291,10 +315,10 @@ export class DiffTab {
     const header = h_flex().flex_none().h(TOOLBAR).px(GT).gap(8).items_center().border_b(1).border_color(u.line).bg(t.surface)
       .when(!this.embedded, (el) => el
         .child(image(fileIcon(s.path)).size(ICO.file).flex_none())
-        .child(div().flex_none().max_w("45%").truncate().font_semibold().text_size(TYPE.title).child(name))
+        .child(div().flex_shrink_1().min_w(0).max_w("45%").truncate().font_semibold().text_size(TYPE.title).child(name))
         .when(!!dir, (e) => e.child(div().flex_shrink_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(dir)))
         .child(u.pill(word, { color }))
-        .when(!!s.label, (e) => e.child(u.pill(s.label))))
+        .when(!!s.label && s.label !== word, (e) => e.child(u.pill(s.label))))
       .when(!!counts, (el) => el.child(counts))
       .child(div().flex_1())
       .when(s.kind !== "conflict", (el) => el.child(segs).child(div().w(1).h(14).mx(2).bg(u.line)))
@@ -310,7 +334,7 @@ export class DiffTab {
     const noteBar = (el) => el.when(!!this.note, (e) => e.child(div().h(10).flex_none()).child(u.banner("danger", this.note, [u.iconButton("note-x", "close", (cx) => { this.note = null; cx.notify(); }, { tip: "Dismiss" })], { id: "note" })));
     if (s.kind === "conflict") return root.child(header).map(noteBar).child(this.conflictView(t, u, mono));
     if (pd.binary) return root.child(header).child(u.state({ title: "Binary file", body: "No text diff to show." }));
-    if (!pd.rows.length) return root.child(header).child(u.state({ icon: "check", title: "No changes" }));
+    if (!pd.rows.length) { const back = this.undo && u.undoBar("Lines discarded", (cx) => this.undoLast(cx), { id: "undo-lines" }); return root.child(header).when(!!back, (e) => e.child(back)).child(u.state({ icon: "check", title: "No changes" })); }
 
     const look = codeLook(t), bg = t.background;
     const split = mode === "split";
@@ -322,7 +346,8 @@ export class DiffTab {
     const fold = (x, on) => (on ? x.replace(/(\S{40})(?=\S)/g, "$1\u200b") : x);
     const staged = s.kind === "staged", canStage = (staged || s.kind === "unstaged") && !s.on && pd.head.length > 0;
     const canLines = (canStage || (s.kind === "untracked" && !s.on && pd.head.length > 0)) && !!this.raw;
-    const picked = (y) => canLines && !!y && this.sel.has(y.k);
+    const canPick = !!this.raw; // picking also serves comments, in any diff
+    const picked = (y) => canPick && !!y && this.sel.has(y.k);
     const on = (y, c) => (picked(y) ? tint(c, t.accent, 0.18) : c); // a picked line's text cell
     // gutter: the change bar (accent when picked), the number (dim), a hairline before the code (`edge`).
     // A changed line's gutter picks it for "Stage N lines".
@@ -332,7 +357,7 @@ export class DiffTab {
         .when(edge, (el) => el.border_r(1).border_color(u.line))
         .when(bar !== false, (el) => el.child(div().w(BAR).flex_none().when(!!b, (x) => x.bg(b))))
         .child(div().flex_1().pt(2).pr(8).flex().justify_end().text_color(p ? t.foreground : look.num).child(n == null ? "" : String(n)));
-      return canLines && y ? g.id(`g${side}-${y.k}`).cursor_pointer().tooltip("Pick this line (shift-click: a range), then stage only the picked lines")
+      return canPick && y ? g.id(`g${side}-${y.k}`).cursor_pointer().tooltip(`Pick this line (shift-click: a range), then ${canLines ? "stage or " : ""}comment on the picked lines`)
         .hover((el) => el.bg(tint(c, t.accent, 0.22))).on_click((e, cx) => this.pick(y.k, e, cx)) : g;
     };
     // the changed middle of a paired line gets the strong tint; wrapping, only when the line fits one row (split boxes do not wrap as one text)
@@ -385,22 +410,26 @@ export class DiffTab {
       }
     }
     const more = pd.rows.length > this.limit && shown >= this.limit;
-    const n = canLines ? this.sel.size : 0, lines = `${n} line${n === 1 ? "" : "s"}`;
+    const n = canPick ? this.sel.size : 0, lines = `${n} line${n === 1 ? "" : "s"}`;
+    const notes = commentBar(this, t, u, s.root);
     // picked lines: a floating pill at the bottom centre, only while something is picked
-    const pill = n > 0 && div().absolute().bottom(16).left(0).right(0).flex().justify_center()
+    const pill = n > 0 && !this.noteBox && div().absolute().bottom(notes ? 56 : 16).left(0).right(0).flex().justify_center()
       .child(u.float(h_flex().id("sel-pill").h(UROW.big + 8).pl(14).pr(6).gap(6).items_center().text_size(TYPE.meta))
         .child(div().flex_none().font_medium().text_color(t.foreground).child(`${lines} picked`))
         .child(div().w(1).h(14).mx(2).bg(u.line))
-        .child(u.button("sel-apply", staged ? "Unstage" : "Stage", (cx) => this.applyLines(staged, cx), { variant: "primary", size: "sm", loading: !!this.applying,
-          tip: staged ? "Take only these lines out of the next commit" : "Add only these lines to the next commit" }))
+        .when(canLines, (el) => el.child(u.button("sel-apply", staged ? "Unstage" : "Stage", (cx) => this.applyLines(staged, cx), { variant: "primary", size: "sm", loading: !!this.applying,
+          tip: staged ? "Take only these lines out of the next commit" : "Add only these lines to the next commit" })))
+        .child(u.button("sel-note", "Comment", (cx) => this.comment(cx), { size: "sm", tip: "A comment for the agent on these lines" }))
         .when(s.kind === "unstaged", (el) => el.child(u.confirm("sel-discard", "Discard", this.armed, (v, cx) => { this.armed = v; cx.notify(); }, (cx) => this.discardLines(cx),
-          { tip: "Throw these lines away in your file (cannot be undone)" })))
+          { tip: "Throw these lines away in your file (Undo is offered after)" })))
         .child(u.button("sel-clear", "Esc", (cx) => this.clearSel(cx), { variant: "ghost", size: "sm", tip: "Clear the pick" })));
-    return root.child(header).map(noteBar)
+    const undo = this.undo && u.undoBar("Lines discarded", (cx) => this.undoLast(cx), { id: "undo-lines" });
+    return root.child(header).map(noteBar).when(!!undo, (e) => e.child(div().h(10).flex_none()).child(undo))
       .child(div().id("diff-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .child(div().id("diff-x").overflow_x_scroll()
           .child(v_flex().w(total).font_family(mono).text_size(CODE.size).line_height(CODE_LH).text_color(t.foreground).when(n > 0, (el) => el.pb(72)).children(out)))
         .when(more, (el) => el.child(h_flex().p(10).child(u.button("more", `Show more (${pd.rows.length - this.limit} rows left)`, (cx) => { this.limit += CAP; cx.notify(); }, { variant: "ghost", size: "sm" })))))
-      .when(!!pill, (el) => el.child(pill));
+      .when(!!pill, (el) => el.child(pill))
+      .when(!!notes, (el) => el.child(notes));
   }
 }

@@ -7,7 +7,7 @@
 import { View, div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, HoverCard, Popover } from "gpui-base";
 import { exec, readTextFile, home, theme, window } from "herdr";
-import { palette, ui, mix, TYPE, RADIUS, shx } from "./ui.js";
+import { palette, ui, mix, TYPE, RADIUS, shx, localStore } from "./ui.js";
 
 const CODEX = `d="$HOME/.codex/sessions"; [ -d "$d" ] || exit 3
 l=$(find "$d" -name 'rollout-*.jsonl' -type f -mtime -10 -exec sh -c 'for f; do stat -c "%Y %n" "$f" 2>/dev/null || stat -f "%m %N" "$f"; done' _ {} + 2>/dev/null | sort -rn | head -1)
@@ -32,6 +32,7 @@ const left = (at) => {
 
 export default class AiUsage extends View {
   init(_p, cx) {
+    this.store = localStore(cx);
     this.claude = undefined; this.codex = undefined; this.beat = 0; this.busy = false;
     this.refresh(cx);
     cx.timer.every(20000, (cx) => {
@@ -69,10 +70,10 @@ export default class AiUsage extends View {
     if (!m || name === "Claude" && (m.min !== 300 || Date.now() - d.t > 20 * 60000)) return; // stale statusline data is not a new point
     const b = Math.floor(Date.now() / 900000), pct = m.at && m.at * 1000 < Date.now() ? 0 : Math.round(m.pct ?? 0);
     let h = [];
-    try { h = JSON.parse(localStorage.getItem(`hist:${name}`) ?? "[]"); } catch {}
+    try { h = JSON.parse(this.store.getItem(`hist:${name}`) ?? "[]"); } catch {}
     h = h.filter((x) => Array.isArray(x) && x[0] > b - 96 && x[0] !== b);
     h.push([b, pct]);
-    localStorage.setItem(`hist:${name}`, JSON.stringify(h.slice(-96)));
+    this.store.setItem(`hist:${name}`, JSON.stringify(h.slice(-96)));
   }
 
   render() {
@@ -106,7 +107,7 @@ export default class AiUsage extends View {
     };
     const spark = (name, c) => {
       let h = [];
-      try { h = JSON.parse(localStorage.getItem(`hist:${name}`) ?? "[]"); } catch {}
+      try { h = JSON.parse(this.store.getItem(`hist:${name}`) ?? "[]"); } catch {}
       const b = Math.floor(now / 900000), by = new Map(h.filter((x) => x[0] > b - 96).map((x) => [x[0], x[1]]));
       if (by.size < 3) return null;
       return v_flex().gap(3)

@@ -2,7 +2,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { exec, readTextFile, writeTextFile, notify, settings, theme, run } from "herdr";
 import { msg, baseName, openFile, dirtyFiles, icon } from "./common.js";
-import { tilde, ui, palette, mix, listKeys, GT, TYPE, ROW, ICO, shx } from "./ui.js";
+import { tilde, ui, palette, mix, listKeys, GT, TYPE, ROW, ICO, shx, localStore } from "./ui.js";
 
 // ---- pure: project search (extras/self-check.mjs loads this slice) ----------------------------
 export const LIMIT = { matches: 2000, files: 300, lines: 6000 };
@@ -74,7 +74,7 @@ export class FindPanel {
     this.files = []; this.matches = 0; this.capped = false; this.error = null; this.busy = false; this.shut = new Set();
     this.confirm = false; this.report = null; this.replacing = false; this.tools = new Map();
     this.sel = null; this.list = VirtualListScrollHandle.new(); // keyboard selection in the results
-    this.more = localStorage.getItem("ce.find.more") === "1"; // include glob + replace shown (VS Code's ▸ toggle)
+    this.more = ex.store.getItem("ce.find.more") === "1"; // include glob + replace shown (VS Code's ▸ toggle)
     this.q = InputState.new({ placeholder: "Search in files" });
     this.glob = InputState.new({ placeholder: "Files to include, e.g. *.ts" });
     this.rep = InputState.new({ placeholder: "Replace with" });
@@ -170,7 +170,7 @@ export class FindPanel {
     const repTip = `Replace ${this.matches} match${this.matches === 1 ? "" : "es"} in ${this.files.length} file${this.files.length === 1 ? "" : "s"}. ${this.capped ? "Only the files listed are changed; every match in them is replaced. " : ""}Files with unsaved edits are skipped. Not undoable from here.`;
     // only the query shows; the chevron folds out the include glob and Replace (remembered)
     const glob = this.glob.value().trim();
-    const more = u.iconButton("o-more", this.more ? "chevron-down" : "chevron-right", (cx) => { this.more = !this.more; localStorage.setItem("ce.find.more", this.more ? "1" : "0"); cx.notify(); },
+    const more = u.iconButton("o-more", this.more ? "chevron-down" : "chevron-right", (cx) => { this.more = !this.more; this.ex.store.setItem("ce.find.more", this.more ? "1" : "0"); cx.notify(); },
       { tip: this.more ? "Hide include filter and replace" : glob ? `Include filter and replace (filtering: ${glob})` : "Include filter and replace", active: !this.more && !!glob });
     const fields = v_flex().flex_none().pl(G - 6).pr(G).pt(2).pb(8).gap(6)
       .child(h_flex().gap(2).items_center().child(more).child(div().flex_1().min_w(0).child(u.field(Input, this.q, { h: 30, trailing: [opt("o-cs", "Aa", this.o.cs, "Match case", "cs"), opt("o-w", "ab", this.o.word, "Whole word", "word"), opt("o-re", ".*", this.o.re, "Regular expression ($1 works in Replace)", "re")] }))))
@@ -232,7 +232,7 @@ export class FindPanel {
     };
     this.keys = listKeys(this, rows.length, { onEnter: (i, cx) => rows[i] && act(rows[i], cx), onMove: (i) => i != null && this.list.scroll_to_item(i) });
 
-    return root.child(header).child(u.progress(this.busy || this.replacing)).child(fields)
+    return root.child(header).child(u.progress(this.busy || this.replacing).mb(6)).child(fields)
       .when(!!this.error, (el) => el.child(u.banner("danger", this.error, [], { id: "find-err" })))
       .when(!!this.report, (el) => el.child(u.banner(this.skipped(this.report) ? "warning" : "success", `Replaced ${this.report.n} in ${this.report.files} file${this.report.files === 1 ? "" : "s"}. ${this.skipped(this.report)}`, [u.iconButton("rep-x", "close", (cx) => { this.report = null; cx.notify(); }, { tip: "Dismiss" })], { id: "find-rep" })))
       .when(!!note, (el) => el.child(div().flex_none().px(G).pb(6).text_size(TYPE.meta).text_color(t.dim).child(note)))
@@ -251,7 +251,7 @@ export class SearchTab {
   init(cx, p) {
     const q = p.search ?? {};
     this.big = true; this.s = { root: q.root, on: q.on ?? null, top: undefined };
-    this.kb = cx.focus_handle();
+    this.kb = cx.focus_handle(); this.store = localStore(cx);
     this.findP = new FindPanel(this);
     Object.assign(this.findP.o, q.o ?? {});
     if (q.glob) this.findP.glob.set_value(q.glob);

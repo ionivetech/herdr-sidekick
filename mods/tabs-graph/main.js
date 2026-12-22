@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, notify, exec, home, readTextFile, writeTextFile } from "herdr";
-import { palette, ui, mix, TYPE, RADIUS, ICO, unix, keyOf, fwd } from "./ui.js";
+import { palette, ui, mix, TYPE, RADIUS, ICO, unix, keyOf, fwd, localStore } from "./ui.js";
 
 // Space avatar, the same as the sidebar's (mods/spaces): the colour stored in shared("space.colors"), the first letter or emoji.
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -13,8 +13,11 @@ export const avatar = (s, size = 18) => {
 };
 
 // Palette entries (mod.json) arrive here as tabs-graph.<command>.
-const PANELS = { "panel-graph": "graph", "git-commit": "graph", "git-branch": "graph", "git-compare": "graph", "panel-editor": "editor", "panel-dev": "dev", "dev-task": "dev", "panel-notes": "notes", "notes-add": "notes", "panel-api": "api" };
-const GIT = { "git-stage-all": ["add", "-A"], "git-pull": ["pull", "--ff-only"], "git-push": ["push"], "git-fetch": ["fetch", "--all", "--prune"] };
+const PANELS = { "panel-graph": "graph", "git-commit": "graph", "git-branch": "graph", "git-compare": "graph", "git-stage-all": "graph", "git-push": "graph", "panel-editor": "editor", "panel-dev": "dev", "dev-task": "dev", "panel-notes": "notes", "notes-add": "notes", "panel-api": "api" };
+// Stage all and push go to the Git panel, which asks first and leaves secret-looking files out.
+const GIT = { "git-pull": ["pull", "--ff-only"], "git-fetch": ["fetch", "--all", "--prune"] };
+const why = (r) => { const s = `${r.stderr}\n${r.stdout}`, l = s.split("\n").find((x) => /^(fatal|error):/.test(x)) ?? s.trim().split("\n").pop();
+  return /fast-forward|divergent/i.test(s) ? "Your branch and the remote have diverged: use Pull in the Git panel." : l.replace(/^(fatal|error):\s*/, "").replace(/:\/\/[^/@\s]+@/g, "://***@"); };
 const KEYS = { graph: "graph", editor: "editor", dev: "dev", notes: "notes", api: "api" }; // panel → the tabs-graph.panel-<x> command bound in keys.json
 const panelKey = (id) => (KEYS[id] ? keyOf(`tabs-graph.panel-${KEYS[id]}`) : "");
 const STATUS = { working: "working", blocked: "waiting for you", done: "done" };
@@ -53,9 +56,10 @@ function find(node, id) {
 
 export default class Tabs extends View {
   init(_p, cx) {
+    this.store = localStore(cx);
     this.tabScroll = ScrollHandle.new(); this.shownActive = null; // keeps the active tab in view
     this.pressed = null; this.hotTab = null; this.segW = {};
-    this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    this.panels = JSON.parse(this.store.getItem("panels") ?? "{}");
     cx.spawn(async (cx) => { for (;;) { this.command(await nextCommand()); cx.notify(); } });
     // recent folders for the space switcher: checked on a beat, not while drawing
     cx.timer.every(1500, () => { const s = spaces().find((x) => x.active), here = s && !s.machine ? cwd()?.dir : null; if (here && here !== this.lastDir) { this.lastDir = here; remember(here); } });
@@ -65,7 +69,7 @@ export default class Tabs extends View {
     // palette entries (mod.json "…-open") only open; the keyboard shortcuts (keys.json) toggle
     const only = c.endsWith("-open");
     if (only) c = c.slice(0, -5);
-    const GITCMD = { "git-commit": "commit", "git-branch": "switch-branch", "git-compare": "compare" };
+    const GITCMD = { "git-commit": "commit", "git-branch": "switch-branch", "git-compare": "compare", "git-stage-all": "stage-all", "git-push": "push" };
     if (GITCMD[c]) setShared("git.command", { cmd: GITCMD[c], n: Date.now() }); // the Git panel acts on it
     // panel-* shortcuts toggle: the panel already showing closes
     const root = layout(), panel = find(root, "panel");
@@ -82,7 +86,7 @@ export default class Tabs extends View {
     if (!w?.dir) { notify({ title: "No folder", body: "Open a terminal in a git project first.", level: "warning" }); return; }
     // GIT_TERMINAL_PROMPT=0: a remote asking for a password fails instead of hanging the exec
     unix("env", ["GIT_TERMINAL_PROMPT=0", "git", ...args], { cwd: w.dir, on: w.on, timeout: 120000 })
-      .then((r) => notify(r.code === 0 ? { title: `git ${args[0]} done`, level: "success", timeout: 3000 } : { title: `git ${args[0]} failed`, body: (r.stderr || r.stdout).trim().split("\n").slice(-3).join("\n"), level: "error" }))
+      .then((r) => notify(r.code === 0 ? { title: `git ${args[0]} done`, level: "success", timeout: 3000 } : { title: `git ${args[0]} failed`, body: why(r), level: "error" }))
       .catch((e) => notify({ title: `git ${args[0]} failed`, body: String(e), level: "error" }));
   }
 
@@ -111,7 +115,7 @@ export default class Tabs extends View {
     }
     if (this.panels[space.id] === now) return;
     this.panels[space.id] = now;
-    localStorage.setItem("panels", JSON.stringify(this.panels));
+    this.store.setItem("panels", JSON.stringify(this.panels));
   }
 
   // The shown space and its ⌘ number; the popover lists every space with its number to switch.
@@ -170,7 +174,7 @@ export default class Tabs extends View {
       const probTip = bad(id) ? ` · ${probs.errors} errors, ${probs.warnings} warnings` : "";
       // a segment of the shared segmented control (ui.js tabs): the open panel is the raised pill
       // the open one sits on the sliding pill drawn behind the group (below); each segment reports its width for it
-      return h_flex().id(`panel-${id}`).h(28).when(this.narrow, el => el.w(28)).when(!this.narrow, el => el.px(9)).gap(6).flex_none().items_center().justify_center().rounded(RADIUS.control).tooltip(`${on ? `Hide ${label}` : label}${panelKey(id) ? `  ${panelKey(id)}` : ""}${probTip}`)
+      return h_flex().id(`panel-${id}`).h(28).when(this.narrow, el => bad(id) ? el.px(6) : el.w(28)).when(!this.narrow, el => el.px(9)).gap(6).flex_none().items_center().justify_center().rounded(RADIUS.control).tooltip(`${on ? `Hide ${label}` : label}${panelKey(id) ? `  ${panelKey(id)}` : ""}${probTip}`)
         .text_size(TYPE.body).font_medium().text_color(on ? t.accent : t.muted)
         .when(!on, el => el.hover(s => s.text_color(t.foreground).bg(t.hover))).when(on, el => el.hover(s => s.text_color(t.accent))).on_mouse_down("left", stop)
         .on_size_change((z, cx) => { const w = z.width / (settings().zoom || 1); if (Math.abs((this.segW[id] ?? 0) - w) > 0.5) { this.segW[id] = w; cx.notify(); } })
@@ -193,16 +197,18 @@ export default class Tabs extends View {
       .on_size_change((z, cx) => { const n = z.width / (settings().zoom || 1) < 900; if (n !== this.narrow) { this.narrow = n; cx.notify(); } })
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      // The shown space as a picker, like an editor's project name: opens Projects under the pointer.
+      // The shown space as a picker, like an editor's project name: opens Projects right under itself.
       .child(h_flex().id("project").h(28).pl(5).pr(7).gap(7).flex_none().items_center().rounded(RADIUS.control).text_size(TYPE.body).text_color(t.foreground)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop).tooltip(`Switch space  ${keyOf("mod.open:projects")}`.trim())
-        .on_click(() => openOverlay({ mod: "projects", kind: "popup", width: 640, height: 0.6 }))
+        .hover(s => s.bg(t.hover)).on_mouse_down("left", (e, cx) => { stop(e, cx); const p = e.position, l = e.local_position; this.under = e.bounds ? { x: e.bounds.x, y: e.bounds.y + e.bounds.height + 4 } : l ? { x: p.x - l.x, y: p.y - l.y + 32 } : p; }).tooltip(`Switch space  ${keyOf("mod.open:projects")}`.trim())
+        .on_click(() => openOverlay({ mod: "projects", kind: "popup", width: 460, height: 420, at: this.under ?? "pointer" }))
         .child(space ? avatar(space) : svg("mods/projects/icons/folder.svg").size(ICO.ui).text_color(t.dim))
         .child(div().max_w(this.narrow ? 120 : 200).truncate().font_semibold().child(space?.name ?? "No space"))
         .when(!this.narrow && !!space?.branch, el => el.child(div().max_w(140).truncate().text_color(t.dim).child(space.branch)))
         .child(svg("mods/tabs-graph/icons/chevron-down.svg").size(ICO.inline).text_color(t.dim)))
       .child(div().w(1).h(16).mx(8).flex_none().bg(t.border))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.tabScroll).children(shown.map(item)))
+      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scroll().track_scroll(this.tabScroll)
+        // when the strip gets narrower (panel buttons grow, window resized) the active tab is brought back into view
+        .on_size_change((z, cx) => { if (Math.abs(z.width - (this.stripW ?? 0)) > 1) { this.stripW = z.width; this.shownActive = null; cx.notify(); } }).children(shown.map(item)))
       .child(div().w(6).flex_none())
       .child(tool("tab-new", "mods/notes/icons/plus.svg", keyOf("tab.new") ? `New tab…  (${keyOf("tab.new")}: terminal)` : "New tab…", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .child(div().w(8).flex_none())

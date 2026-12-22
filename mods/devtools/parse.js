@@ -226,3 +226,22 @@ export function groupEnv(keys) {
   }
   return { prefix, groups };
 }
+
+// Runs a task and leaves "exit-code seconds" in a file named after the run, then stays in the shell.
+export function taskScript(command, name, id, sh) {
+  const q = (x) => `'${String(x).replaceAll("'", "'\\''")}'`;
+  return `_t=$(date +%s); ${command}; c=$?; (umask 077; mkdir -p "$HOME/.cache/herdr-tasks" && echo "$c $(($(date +%s) - _t))" > "$HOME/.cache/herdr-tasks/${id}"); printf '\\n— %s exited with %s —\\n' ${q(name)} "$c"; exec ${q(sh)} -i`;
+}
+// Prints "id code seconds" for each finished run among the ids given, and removes its file.
+export const RUN_POLL = 'cd "$HOME/.cache/herdr-tasks" 2>/dev/null || exit 0; for i; do [ -s "$i" ] && { echo "$i $(cat "$i")"; rm -f "$i"; }; done; true';
+export const parseRuns = (out) => new Map([...out.matchAll(/^(\S+) (\d+) (\d+)/gm)].map((m) => [m[1], { code: +m[2], secs: +m[3] }]));
+export const duration = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+
+// What goes to an agent about a failed task: the last 50 lines, cut from the front so the error at the end survives.
+export function taskReport(name, code, screen) {
+  let lines = screen.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").split("\n").map((l) => l.trimEnd());
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  while (lines.length && !lines[0]) lines.shift();
+  return `Task "${name}" failed with exit code ${code}. Last lines of its terminal:\n\n${lines.slice(-50).join("\n").slice(-3500)}`;
+}
+export const problemReport = (p) => `Fix this ${p.sev} from ${p.tool}:\n${p.rel}:${p.line}:${p.col}\n${p.msg}`;

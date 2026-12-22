@@ -58,7 +58,7 @@ export class Prompt {
     let job;
     if (p.kind === "delete") {
       const trash = !p.on && window()?.platform === "macos";
-      job = () => sh(trash ? SH.trash : SH.remove, [p.path], p.on).then((e) => { if (!e) closeTabsFor(p.path); return e; });
+      job = () => sh(trash ? SH.trash : SH.remove, [p.path], p.on, p.root).then((e) => { if (!e) closeTabsFor(p.path); return e; });
     } else {
       const to = target(p.root, this.input.value());
       if (!to) { this.error = "Invalid path (empty, absolute or contains ..)"; cx.notify(); return; }

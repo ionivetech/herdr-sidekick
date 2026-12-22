@@ -2,7 +2,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, ScrollHandle } from "gpui-base";
 import { exec, panes, spaces, run, theme, window } from "herdr";
 import { DiffTab } from "./diff.js";
-import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO, RADIUS } from "./ui.js";
+import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO, RADIUS, localStore } from "./ui.js";
 import { fileIcon } from "./lib.js";
 
 // Compare with any branch, like a pull request before you open it: every file that differs between the
@@ -23,12 +23,13 @@ export function openCompare(root, on) {
 
 export class CompareTab {
   init(cx, p) {
+    this.store = localStore(cx);
     this.root = p.compare.root; this.on = p.compare.on;
-    this.base = localStorage.getItem(`compare.base:${this.root}`); this.bases = []; this.q = ""; this.mb = null;
+    this.base = this.store.getItem(`compare.base:${this.root}`); this.bases = []; this.q = ""; this.mb = null;
     this.find = InputState.new({ placeholder: "Find a branch…" });
     this.find.on("change", (_e, cx) => { this.q = this.find.value(); this.pick.sel = null; cx.notify(); });
     this.find.on("submit", (_e, cx) => { if (this.pick.sel != null) return; const b = this.shownBases()[0]; if (b) this.useBase(b, cx); }); // Enter on a picked row is listKeys' job
-    this.st = splitState("compare", 340); this.kb = cx.focus_handle(); this.list = { sel: null }; this.pick = { sel: null }; this.scroll = VirtualListScrollHandle.new(); this.pickScroll = ScrollHandle.new(); this.ahead = 0; this.files = null; this.sel = null; this.diff = null; this.error = null; this.menu = false; this.loading = true;
+    this.st = splitState(this.store, "compare", 340); this.kb = cx.focus_handle(); this.list = { sel: null }; this.pick = { sel: null }; this.scroll = VirtualListScrollHandle.new(); this.pickScroll = ScrollHandle.new(); this.ahead = 0; this.files = null; this.sel = null; this.diff = null; this.error = null; this.menu = false; this.loading = true;
     cx.spawn(async (cx) => { await this.detect(); await this.load(cx); });
     cx.timer.every(3000, (cx) => this.tick(cx));
   }
@@ -69,7 +70,7 @@ export class CompareTab {
   }
 
   useBase(b, cx) {
-    this.base = b; this.menu = false; this.pick.sel = null; localStorage.setItem(`compare.base:${this.root}`, b);
+    this.base = b; this.menu = false; this.pick.sel = null; this.store.setItem(`compare.base:${this.root}`, b);
     cx.spawn(async (cx) => this.load(cx));
   }
 
@@ -156,7 +157,7 @@ export class CompareTab {
       .child(Scrollbar.vertical("cmp-files").absolute().inset_0());
     const left = v_flex().size_full().bg(t.surface).track_focus(this.kb)
       .on_key_down(listKeys(this.list, () => (this.files ?? []).length, { onEnter: (i, cx) => this.select(this.files[i], cx), onMove: (i, cx) => { this.scroll.scroll_to_item(i); this.select(this.files[i], cx); } }))
-      .child(div().relative().flex_none().child(head).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
+      .child(div().relative().flex_none().mb(6).child(head).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
       .child(this.error ? u.state({ kind: "error", title: "Could not compare", body: this.error, retry: (cx) => { cx.spawn(async (cx) => this.load(cx)); } })
         : !this.files ? u.state({ kind: "loading", title: "Comparing…" })
         : !files.length ? u.state({ icon: "check", title: `Nothing differs from ${this.base}` }) : list);

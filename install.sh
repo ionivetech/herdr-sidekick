@@ -28,11 +28,12 @@ else
   python3 - "$keys" "$snippet" <<'PY'
 import json, sys
 path, snip = sys.argv[1], sys.argv[2]
-keys, ours = json.load(open(path)), json.load(open(snip))["global"]
-g = keys.setdefault("global", {})
-for k, v in ours.items():
-    if g.get(k) not in (None, v): print(f"shortcut {k} kept as {g[k]} (Sidekick would use it for {v}; rebind by hand if you want)")
-    else: g[k] = v
+keys, ours = json.load(open(path)), json.load(open(snip))
+for section, binds in ours.items():
+    g = keys.setdefault(section, {})
+    for k, v in binds.items():
+        if g.get(k) not in (None, v): print(f"shortcut {k} kept as {g[k]} (Sidekick would use it for {v}; rebind by hand if you want)")
+        else: g[k] = v
 json.dump(keys, open(path, "w"), indent=2, ensure_ascii=False); open(path, "a").write("\n")
 PY
   echo "shortcuts added to keys.json"

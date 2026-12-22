@@ -46,12 +46,21 @@ export async function deleteNote(n) {
   if (!OURS.test(n.name)) return;
   const id = (shared("code-editor.open") ?? {})[n.path];
   if (id && panes().some((x) => x.tab === id && x.mod === "code-editor")) run("tab.close", { id, confirmed: true });
-  await unix("rm", ["-f", "--", n.path]).catch(() => {});
+  await shx(["-c", TRASH_SH, "_", dir(), n.path]).catch(() => {});
 }
 
-// Scratch notes are temporary: anything untouched for this many days is deleted (when the popup or Notes opens).
-export const KEEP_DAYS = 7;
-export const sweep = () => shx(["-c", `[ -d "$1" ] && find "$1" -maxdepth 1 -type f -mtime +${KEEP_DAYS} -delete; true`, "_", dir()]).catch(() => {});
-export const left = (t) => { const d = Math.ceil(KEEP_DAYS - (Date.now() - t) / 86400000); return d <= 1 ? "deleted tomorrow" : `kept ${d} more days`; };
+// Scratch notes are temporary: untouched for KEEP_DAYS they move to "<dir>-trash", and leave it TRASH_DAYS later.
+export const KEEP_DAYS = 7, TRASH_DAYS = 30;
+// The same scripts are in notes/lib.js (mods cannot import each other; extras/notes.test.mjs compares them).
+export const SWEEP_SH = `d=$1; t="$d-trash"; [ -d "$d" ] || exit 0
+mkdir -p "$t" && chmod 700 "$t" || exit 1
+find "$d" -maxdepth 1 -type f -mtime +${KEEP_DAYS} -exec sh -c 't=$1; shift; for f; do n="$t/$(date +%Y%m%d%H%M%S)-$$-\${f##*/}"; mv "$f" "$n" && touch "$n" && echo moved; done' _ "$t" {} +
+find "$t" -maxdepth 1 -type f -mtime +${TRASH_DAYS} -delete; true`;
+export const TRASH_SH = 't="$1-trash"; mkdir -p "$t" && chmod 700 "$t" || exit 1; n="$t/$(date +%Y%m%d%H%M%S)-$$-${2##*/}"; mv "$2" "$n" && touch "$n"';
+// Returns how many files were moved.
+export const sweep = async () => ((await shx(["-c", SWEEP_SH, "_", dir()]).catch(() => null))?.stdout ?? "").split("\n").filter(Boolean).length;
+export const keepNote = (n) => unix("touch", ["--", n.path]).catch(() => {});
+export const left = (t) => { const d = Math.ceil(KEEP_DAYS - (Date.now() - t) / 86400000); return d <= 1 ? "to Trash tomorrow" : `kept ${d} more days`; };
+export const expiring = (t) => Date.now() - t > (KEEP_DAYS - 2) * 86400000;
 
 export const ago = (t) => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };

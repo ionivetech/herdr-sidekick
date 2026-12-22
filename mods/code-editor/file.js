@@ -1,12 +1,14 @@
 import { canTest, runTestsFor } from "./tests.js";
 import { div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle } from "gpui-base";
-import { readTextFile, writeTextFile, theme, settings, window, notify, shared, spaces, exec, home, watchFolder } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { readTextFile, writeTextFile, theme, settings, window, notify, shared, setShared, run, spaces, exec, appHome, watchFolder, nextCommand } from "herdr";
 import { jsonRows } from "./json.js";
-import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, loadBlame, blameEntry } from "./history.js";
-import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer } from "./common.js";
-import { symbolsOf } from "./symbols.js";
-import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel } from "./ui.js";
+import { keepText, snapshot, listLocal, listGit, versionText, openHistoryDiff, ago, clock, isSecret, looksSecret, loadBlame, blameEntry } from "./history.js";
+import { msg, baseName, icon, langOf, langName, indentOf, setOpen, setDirty, findOwnTab, openTabs, IMAGE, extOf, LABELS, revealInExplorer, searchInExplorer, askFile } from "./common.js";
+import { symbolsOf, routeAt } from "./symbols.js";
+import { buildRegex } from "./search.js";
+import { tokens, langOf as syntaxOf } from "./syntax.js";
+import { palette, codeColors, ui, mix, vivid, listKeys, splitState, GT, TYPE, ROW, RADIUS, ICO, shx, unix, isMac, openExternal as openExt, keyLabel, localStore } from "./ui.js";
 const REPLACE_KEY = () => (isMac() ? keyLabel("cmd-alt-f") : keyLabel("ctrl-h")); // Ctrl+Alt is AltGr on Windows
 
 // Read-only previews: office/rich documents as text (macOS textutil), PDFs as a page picture (Quick Look).
@@ -14,6 +16,7 @@ const DOC = new Set(["docx", "doc", "rtf", "rtfd", "odt", "wordml", "webarchive"
 const PDF = new Set(["pdf"]);
 const TABLE = { csv: ",", tsv: "\t" };
 const BAR = 40; // toolbar / history header height: sm controls with breathing room
+const PRUNE = 'find "$1" -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null; true'; // old preview pictures
 const BIG = 256 * 1024; // above this: no soft wrap by default (wrapping long files is what makes them slow)
 
 // Minimal RFC 4180 reader: quotes, doubled quotes, newlines inside quotes. First `max` rows only.
@@ -31,6 +34,24 @@ export function parseTable(text, sep, max = 20000) {
   return rows;
 }
 
+// ---- pure: a line's syntax tokens cut at the matches (self-check loads this) ----------------
+// toks: [[text, role]], hits: [[matchIndex, from, to]] in line columns, skip: columns left out in front.
+export function markLine(toks, hits, skip = 0, max = 300) {
+  const out = []; let pos = 0;
+  for (const [text, role] of toks) {
+    const end = pos + text.length;
+    let at = Math.max(pos, skip);
+    while (at < Math.min(end, skip + max)) {
+      const hit = hits.find(([, a, b]) => at >= a && at < b), next = hit ? hit[2] : Math.min(end, ...hits.map(([, a]) => a).filter((a) => a > at));
+      const to = Math.min(end, next, skip + max);
+      out.push({ text: text.slice(at - pos, to - pos), role, hit: hit ? hit[0] : null }); at = to;
+    }
+    pos = end;
+  }
+  return out;
+}
+// ---- end pure ----
+
 // One file in one Herdr tab: breadcrumb, editor with syntax highlighting, status bar. Markdown and SVG
 // have a preview toggle, images open as pictures. Saving is compare-and-swap (writeTextFile gets the
 // text we last read), so a file changed on disk meanwhile is never overwritten silently.
@@ -39,22 +60,23 @@ const ICON = (n) => `mods/code-editor/icons/${n}.svg`;
 
 export class FileTab {
   init(cx, p) {
+    this.store = localStore(cx); // before any await (see ui.js)
     this.path = p.file; this.root = p.root; this.on = p.on ?? null; this.name = baseName(p.file);
     this.paneId = p.pane; this.id = null; this.tries = 0; this.resolveTab();
     this.ext = extOf(this.name); this.lang = langOf(this.name);
     this.picture = IMAGE.has(this.ext) && this.ext !== "svg"; // opens as an image, never as text
     this.doc = DOC.has(this.ext); this.pdf = PDF.has(this.ext); this.sep = TABLE[this.ext] ?? null;
     this.json = this.ext === "json"; this.html = this.ext === "html" || this.ext === "htm";
-    this.jOpen = new Set(); this.jShut = new Set(); this.jCache = null; this.htmlShot = null;
+    this.jOpen = new Set(); this.jShut = new Set(); this.jCache = null; this.htmlShot = null; this.imgShot = null;
     this.previewable = this.lang === "markdown" || this.ext === "svg" || !!this.sep || this.json || this.html;
     // Documents open rendered (HTML only on request: it is rendered by Quick Look); a link or search hit that names a line opens the source at that line.
     this.preview = (this.lang === "markdown" || !!this.sep || this.json) && !p.line && !/\/herdr-notes\/scratch\//.test(p.file);
-    this.readonly = !!this.on || this.doc; this.partial = false; this.table = null; this.find = null;
+    this.readonly = !!this.on || this.doc; this.partial = false; this.binary = false; this.table = null; this.find = null;
     this.state = null; this.saved = ""; this.dirty = false; this.wrap = !this.sep; this.lines = 1; this.indent = null;
     this.missing = false; this.diskChanged = false; this.conflict = false; this.error = null; this.loading = true;
     this.width = 900;
     this.auto = /\/herdr-notes\/scratch\//.test(this.path); // a Notes scratch pad: autosaved, no history or blame
-    this.rawMode = false; this.gotoN = shared("code-editor.goto")?.[this.path]?.n ?? 0; this.conflicts = []; this.blameOn = localStorage.getItem("ce.blame") === "1"; this.blame = null; this.blameLine = -1; this.cursor = -1;
+    this.rawMode = false; this.gotoN = shared("code-editor.goto")?.[this.path]?.n ?? 0; this.conflicts = []; this.blameOn = this.store.getItem("ce.blame") === "1"; this.blame = null; this.blameLine = -1; this.cursor = -1;
     this.line0 = p.line ?? null; this.sel0 = p.sel ?? null; // a link or a search hit asked for this line
     // Explorer's "File history" / "Blame" (shared "code-editor.act"): a fresh one is for this new tab too
     const act = shared("code-editor.act"); this.actN = act?.n ?? 0;
@@ -63,9 +85,13 @@ export class FileTab {
     this.outIn = InputState.new({ placeholder: "Filter symbols" });
     this.outIn.on("change", (_e, cx) => cx.notify());
     this.outIn.on("submit", (_e, cx) => { const s = this.outlineList()[0]; if (s) this.jumpTo(s.line, cx); });
-    this.histOn = false; this.hGit = localStorage.getItem("ce.hist.git") !== "0"; this.hLocal = localStorage.getItem("ce.hist.local") !== "0"; this.entries = []; this.histLoading = false; this.hot = null;
-    this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState("file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
+    this.histOn = false; this.hGit = this.store.getItem("ce.hist.git") !== "0"; this.hLocal = this.store.getItem("ce.hist.local") !== "0"; this.entries = []; this.histLoading = false; this.hot = null;
+    this.hkb = cx.focus_handle(); this.hsel = { sel: null }; this.hsplit = splitState(this.store, "file-history", 300); this.hScroll = ScrollHandle.new(); // history list: keys, width, scroll
+    this.kb = cx.focus_handle(); this.focusN = 0;
     this.boot(cx);
+    this.keyN = shared("code-editor.key")?.n ?? 0;
+    cx.timer.every(200, (cx) => { this.checkFocus(); this.checkKey(cx); });
+    cx.spawn(async () => { for (;;) askFile(await nextCommand()); });
     cx.timer.every(2500, (cx) => this.poll(cx));
     // Local files: re-read only when the watcher says this file changed, instead of every 2.5 s.
     if (!this.on) cx.spawn(async (cx) => {
@@ -81,10 +107,31 @@ export class FileTab {
     });
   }
 
+  // A keys.json command lands in any copy of this mod; only the file tab on screen acts on it.
+  checkKey(cx) {
+    const r = shared("code-editor.key");
+    if (!r || r.n === this.keyN) return;
+    this.keyN = r.n;
+    const shown = spaces().find((s) => s.active)?.tabs?.find((t) => t.active)?.id;
+    if (!this.state || (this.id && shown !== this.id)) return;
+    if (r.command === "preview") { if (this.previewable) this.togglePreview(cx); return; }
+    if (this.preview && !this.sep) this.preview = false;
+    if (r.command === "outline") this.openOutline(cx); else this.openFind(cx, r.command === "replace-in-file");
+  }
+
+  // openFile asked for this tab: take the keyboard, so ⌘G and friends work without a click first.
+  checkFocus() {
+    const r = shared("code-editor.focus");
+    if (!r || r.path !== this.path || r.n === this.focusN || this.loading) return;
+    this.focusN = r.n;
+    if (this.find || Date.now() - r.n > 10000) return;
+    if (this.state && !this.preview && !(this.conflicts.length && !this.rawMode)) this.state.focus(); else this.kb.focus();
+  }
+
   // Reads the file (or makes its preview); also the Retry of the "Can't open" state.
   boot(cx) {
     this.loading = true; this.error = null;
-    cx.spawn(async (cx) => { if (this.pdf) await this.loadPdf(); else if (!this.picture) await this.load(); if (this.html && !this.on && this.preview) await this.snapHtml(); this.loading = false; cx.notify(); if (this.line0) { this.goto(this.line0, this.sel0, cx); this.line0 = null; } if (this.histOn) { await this.loadHist(); cx.notify(); } });
+    cx.spawn(async (cx) => { if (this.pdf) await this.loadPdf(); else if (this.picture) await this.snapImage(); else await this.load(); if (this.html && !this.on && this.preview) await this.snapHtml(); this.loading = false; cx.notify(); if (this.line0) { this.goto(this.line0, this.sel0, cx); this.line0 = null; } if (this.histOn) { await this.loadHist(); cx.notify(); } });
   }
 
   async load() {
@@ -103,6 +150,7 @@ export class FileTab {
       }
     }
     if (text === null) { this.error ??= "Can't open: missing or binary. Try “Open in app”."; return; }
+    if (text.includes("\u0000")) { this.binary = true; this.readonly = true; } // saving binary as text could damage it
     if (text.length > BIG) this.wrap = false;
     if (this.sep) this.table = parseTable(text, this.sep);
     // tsconfig/.vscode JSON allow comments, and a cut-off big file won't parse: open those as source
@@ -120,15 +168,24 @@ export class FileTab {
       const v = this.state.value(), d = v !== this.saved;
       this.lines = (v.match(/\n/g)?.length ?? 0) + 1;
       const moved = this.scan(v);
+      if (this.find) { this.scanFind(v); cx.notify(); }
       if (this.sep && this.preview) this.table = parseTable(v, this.sep);
       if (d !== this.dirty) { this.dirty = d; this.mark(); cx.notify(); } else if (moved || this.preview) cx.notify();
     });
   }
 
+  // The editor does not report set_value as a change, so everything derived from the text is redone here.
+  adopt(text) {
+    this.lines = (text.match(/\n/g)?.length ?? 0) + 1; this.scan(text);
+    if (this.sep) this.table = parseTable(text, this.sep);
+  }
+
   // A PDF shows its first page as a picture made by Quick Look; the whole file opens in the default app.
   async loadPdf() {
     if (!isMac()) { this.error = "PDF preview needs macOS (Quick Look). Use “Open in app”."; return; }
-    const rel = "cache/code-editor/ql", dir = `${home()}/.config/herdr-app/${rel}`;
+    // image() only loads from the app's folder; a fresh folder each time, so an older same-named page never shows
+    const rel = `cache/code-editor/ql/${Date.now()}`, dir = `${appHome()}/${rel}`;
+    shx(["-c", PRUNE, "_", `${appHome()}/cache/code-editor/ql`]).catch(() => {});
     const r = await shx(["-c", 'mkdir -p "$1" && qlmanage -t -s 1400 -o "$1" "$2" >/dev/null 2>&1; [ -f "$1/$(basename "$2").png" ]', "_", dir, this.path], { timeout: 20000 }).catch(() => null);
     this.thumb = r?.code === 0 ? `${rel}/${this.name}.png` : null;
     if (!this.thumb) this.error = "No preview for this PDF. Use “Open in app”.";
@@ -141,14 +198,24 @@ export class FileTab {
   // HTML is rendered (Quick Look) only once the user asks for the preview
   togglePreview(cx) {
     this.preview = !this.preview; cx.notify();
+    if (this.preview && this.ext === "svg") cx.spawn(async (cx) => { await this.snapImage(); cx.notify(); });
     if (this.preview && this.html && !this.on) cx.spawn(async (cx) => { await this.snapHtml(); cx.notify(); });
+  }
+
+  // image() only loads from the app's folder, so a picture is copied there first (SVG: the saved version).
+  async snapImage() {
+    if (this.on) { this.imgShot = ""; return; }
+    const rel = `cache/code-editor/img/${Date.now()}`, dir = `${appHome()}/${rel}`;
+    shx(["-c", PRUNE, "_", `${appHome()}/cache/code-editor/img`]).catch(() => {});
+    const r = await shx(["-c", 'mkdir -p "$1" && cp "$2" "$1/"', "_", dir, this.path], { timeout: 20000 }).catch(() => null);
+    this.imgShot = r?.code === 0 ? `${rel}/${this.name}` : "";
   }
 
   async snapHtml() {
     if (!isMac()) { this.htmlShot = ""; return; } // shortcut: Quick Look is macOS only; elsewhere "Open in browser" shows it
-    // image() only loads from ~/.config/herdr-app, so snapshots live there; a fresh folder each time avoids a stale cached image
-    const rel = `cache/code-editor/html/${Date.now()}`, dir = `${home()}/.config/herdr-app/${rel}`;
-    shx(["-c", 'find "$1" -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null; true', "_", `${home()}/.config/herdr-app/cache/code-editor/html`]).catch(() => {});
+    // image() only loads from the app's folder, so snapshots live there; a fresh folder each time avoids a stale cached image
+    const rel = `cache/code-editor/html/${Date.now()}`, dir = `${appHome()}/${rel}`;
+    shx(["-c", PRUNE, "_", `${appHome()}/cache/code-editor/html`]).catch(() => {});
     const r = await shx(["-c", 'mkdir -p "$1" && qlmanage -t -s 1600 -o "$1" "$2" >/dev/null 2>&1; [ -f "$1/$(basename "$2").png" ]', "_", dir, this.path], { timeout: 20000 }).catch(() => null);
     this.htmlShot = r?.code === 0 ? `${rel}/${this.name}.png` : "";
   }
@@ -180,53 +247,108 @@ export class FileTab {
         .child(Scrollbar.vertical(`json-${this.path}`).absolute().inset_0()));
   }
 
-  // ---- find & replace in file (⌘F / ⌥⌘F): Enter next, ⇧Enter previous, Esc closes ------------
+  // ---- find & replace in file (⌘G / ⌥⌘F): Enter next, ⇧Enter previous, Esc closes ------------
   // Aa: match case, .*: regular expression. Replace all is one undo step (⌘Z brings it back).
   openFind(cx, replace = false) {
     if (!this.state) return;
     if (!this.find) {
       const input = InputState.new({ placeholder: "Find in file" }), rep = InputState.new({ placeholder: "Replace with" });
-      input.on("change", (_e, cx) => { this.find.hit = 0; this.findNext(0, cx); });
+      input.on("change", (_e, cx) => this.findNext(0, cx));
       input.on("submit", (e, cx) => this.findNext(e?.shift ? -1 : 1, cx));
       rep.on("submit", (e, cx) => (e?.secondary ? this.replaceAll(cx) : this.replaceOne(cx)));
-      this.find = { input, rep, hit: 0, count: 0, replace: false, cs: false, re: false, bad: false };
       const sel = this.state.selected_range(), picked = this.state.value().slice(sel.start, sel.end);
-      if (picked && !picked.includes("\n")) input.set_value(picked);
+      this.find = { input, rep, hit: 0, ms: [], lines: [], at: sel.start, list: VirtualListScrollHandle.new(), replace: false, cs: false, word: false, re: false, bad: false };
+      if (picked && !picked.includes("\n")) { input.set_value(picked); this.findNext(0, cx); }
     }
     if (replace && !this.readonly) this.find.replace = true;
     (replace && this.find.replace ? this.find.rep : this.find.input).focus(); cx.notify();
   }
 
-  closeFind(cx) { this.find?.input.release(); this.find?.rep.release(); this.find = null; this.state?.focus(); cx.notify(); }
+  closeFind(cx) {
+    const f = this.find, m = f?.ms[f.hit - 1], line = f?.lines[f.hit - 1];
+    f?.input.release(); f?.rep.release(); this.find = null;
+    // back in the editor at the match that was on screen
+    if (m) this.goto(line, [m[0] - f.starts[line - 1], m[1] - f.starts[line - 1]], cx); else this.state?.focus();
+    cx.notify();
+  }
 
-  // Every match as [start, end], from the find box and the Aa / .* switches.
-  matches(text) {
-    const f = this.find, q = f?.input.value();
+  // The find box as a global regex (same rules as project search), or null when empty or bad.
+  findRx() {
+    const f = this.find, q = f.input.value();
     f.bad = false;
-    if (!q) return [];
-    let rx;
-    try { rx = new RegExp(f.re ? q : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), f.cs ? "gm" : "gim"); } catch { f.bad = true; return []; }
-    const out = [];
-    for (let m = rx.exec(text); m && out.length < 9999; m = rx.exec(text)) {
+    if (!q) return null;
+    try { return buildRegex(q, f); } catch { f.bad = true; return null; }
+  }
+
+  // Every match as [start, end] in f.ms, and the line number of each in f.lines.
+  scanFind(text) {
+    const f = this.find, rx = this.findRx(), ms = [], lines = [];
+    let line = 1, nl = text.indexOf("\n");
+    for (let m = rx?.exec(text); m && ms.length < 9999; m = rx.exec(text)) {
       if (!m[0].length) { rx.lastIndex++; continue; } // an empty match (e.g. ^) would loop forever
-      out.push([m.index, m.index + m[0].length]);
+      while (nl >= 0 && nl < m.index) { line++; nl = text.indexOf("\n", nl + 1); }
+      ms.push([m.index, m.index + m[0].length]); lines.push(line);
     }
-    return out;
+    f.ms = ms; f.lines = lines; f.hit = Math.min(f.hit, ms.length);
+    f.rows = text.split("\n"); f.starts = [0];
+    for (const r of f.rows) f.starts.push(f.starts[f.starts.length - 1] + r.length + 1);
+    f.byLine = new Map();
+    lines.forEach((n, k) => { if (!f.byLine.has(n)) f.byLine.set(n, []); f.byLine.get(n).push(k); });
   }
 
   findNext(dir, cx) {
     const f = this.find;
-    if (!f || !f.input.value()) { if (f) f.count = 0; cx.notify(); return; }
-    const ms = this.matches(this.state.value());
-    f.count = ms.length;
-    if (ms.length) {
-      const from = this.state.selected_range();
-      let k = dir < 0 ? ms.findLastIndex(([a]) => a < from.start) : ms.findIndex(([a]) => (dir === 0 ? a >= from.start : a >= from.end));
-      if (k < 0) k = dir < 0 ? ms.length - 1 : 0; // wrap around
-      this.state.set_selected_range({ start: ms[k][0], end: ms[k][1] });
-      f.hit = k + 1;
-    }
+    if (!f) return;
+    this.scanFind(this.state.value());
+    const ms = f.ms, cursor = this.state.selected_range().start;
+    if (!ms.length) { f.hit = 0; cx.notify(); return; }
+    // still on the current match: step past it; the cursor was moved: start from there
+    const moved = cursor !== f.at, from = cursor;
+    let k = dir < 0 ? ms.findLastIndex(([a]) => a < from) : ms.findIndex(([a]) => (dir === 0 || moved ? a >= from : a > from));
+    if (k < 0) k = dir < 0 ? ms.length - 1 : 0; // wrap around
+    this.showMatch(k, cx);
+  }
+
+  // Selects match `k` and centres its line in the find view.
+  showMatch(k, cx) {
+    const f = this.find, [a, b] = f.ms[k];
+    f.hit = k + 1; f.at = a;
+    f.list.scroll_to_item(f.lines[k] - 1, "center");
+    this.state.set_selected_range({ start: a, end: b });
     cx.notify();
+  }
+
+  // While searching, the file is drawn here with every match marked (the editor can't paint highlights).
+  // Click a line, or close find, to go back to editing there.
+  // shortcut: long lines are cut, not wrapped, and a match past the line's end of a multi-line pattern is not marked.
+  findView(t) {
+    const f = this.find, cc = codeColors(palette(theme())), lang = syntaxOf(this.path), mono = settings().font_family;
+    const mark = mix(t.background, t.warning, 0.28), strong = mix(t.background, t.warning, 0.6), tab = " ".repeat(this.indent?.size ?? 2);
+    const digits = String(f.rows.length).length;
+    const row = (i) => {
+      const raw = (f.rows[i] ?? "").replace(/\r$/, ""), start = f.starts[i];
+      const hits = (f.byLine.get(i + 1) ?? []).map((k) => [k, f.ms[k][0] - start, Math.min(raw.length, f.ms[k][1] - start)]);
+      const cur = hits.find((h) => h[0] === f.hit - 1), skip = cur && cur[1] > 80 ? cur[1] - 40 : 0;
+      const spans = markLine(lang ? tokens(lang, raw) : [[raw, null]], hits, skip).map((p) => div().flex_none()
+        .when(!!cc[p.role], (el) => el.text_color(cc[p.role]))
+        .when(p.hit !== null, (el) => el.rounded(2).bg(p.hit === f.hit - 1 ? strong : mark))
+        .child(p.text.replaceAll("\t", tab)));
+      return h_flex().id(String(i)).h(28).items_center().cursor_pointer().when(!!cur, (el) => el.bg(mix(t.background, t.foreground, 0.06)))
+        .child(div().flex_none().w(digits * 9 + 28).pr(20).text_right().text_color(cur ? t.foreground : t.dim).child(String(i + 1)))
+        .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().when(skip > 0, (el) => el.child(div().flex_none().text_color(t.dim).child("…"))).children(spans));
+    };
+    return div().flex_1().min_h(0).relative().overflow_hidden().pl(12).pt(6).font_family(mono).text_size(14)
+      .child(v_virtual_list(`find-view-${this.path}`, f.rows.length, 28, (i) => String(i), (range) => Array.from({ length: range.end - range.start }, (_, k) => row(range.start + k)))
+        .on_item_click((key, cx) => this.editAt(+key, cx)).track_scroll(f.list).absolute().inset_0())
+      .child(Scrollbar.vertical(`find-view-${this.path}`).absolute().inset_0());
+  }
+
+  // Leave find with the cursor on line `i` (0-based), on its first match when it has one.
+  editAt(i, cx) {
+    const k = this.find.byLine.get(i + 1)?.[0];
+    if (k !== undefined) this.find.hit = k + 1; else { this.find.hit = 0; }
+    this.closeFind(cx);
+    if (k === undefined) this.goto(i + 1, null, cx);
   }
 
   // The replacement for one match: with .* on, $1 etc. refer to the groups.
@@ -234,27 +356,29 @@ export class FileTab {
   replacement(text, a, b) {
     const f = this.find, r = f.rep.value();
     if (!f.re) return r;
-    try { const rx = new RegExp(f.input.value(), f.cs ? "my" : "imy"); rx.lastIndex = a; const out = text.replace(rx, r); return out.slice(a, out.length - (text.length - b)); } catch { return r; }
+    try { const rx = new RegExp(this.findRx().source, f.cs ? "my" : "imy"); rx.lastIndex = a; const out = text.replace(rx, r); return out.slice(a, out.length - (text.length - b)); } catch { return r; }
   }
 
   replaceOne(cx) {
     const f = this.find;
     if (!f || this.readonly) return;
     const text = this.state.value(), sel = this.state.selected_range();
-    const ms = this.matches(text), hit = ms.find(([a, b]) => a === sel.start && b === sel.end);
+    this.scanFind(text);
+    const hit = f.ms.find(([a, b]) => a === sel.start && b === sel.end);
     // the caret goes after the new text, so "a" → "aa" never matches its own result
-    if (hit) { const rep = this.replacement(text, hit[0], hit[1]); this.state.replace(rep); this.state.set_selected_range({ start: hit[0] + rep.length, end: hit[0] + rep.length }); }
+    if (hit) { const rep = this.replacement(text, hit[0], hit[1]); this.state.replace(rep); this.state.set_selected_range({ start: hit[0] + rep.length, end: hit[0] + rep.length }); f.at = hit[0] + rep.length; }
     this.findNext(hit ? 0 : 1, cx);
   }
 
   replaceAll(cx) {
     const f = this.find;
     if (!f || this.readonly) return;
-    const text = this.state.value(), ms = this.matches(text);
+    const text = this.state.value(); this.scanFind(text);
+    const ms = f.ms;
     let out = "", at = 0, n = ms.length;
     if (f.re) {
       // one native pass: $1 groups work and zero-length patterns (^ to prefix every line) count too
-      let rx; try { rx = new RegExp(f.input.value(), f.cs ? "gm" : "gim"); } catch { return; }
+      const rx = this.findRx(); if (!rx) return;
       n = 0; const r = f.rep.value();
       out = text.replace(rx, (...m) => { n++; const groups = m.slice(1, typeof m[m.length - 1] === "object" ? -3 : -2); return r.replace(/\$(\d{1,2}|&|\$)/g, (_, g) => g === "$" ? "$" : g === "&" ? m[0] : groups[+g - 1] ?? ""); });
     } else { for (const [a, b] of ms) { out += text.slice(at, a) + f.rep.value(); at = b; } out += text.slice(at); }
@@ -263,7 +387,7 @@ export class FileTab {
     this.state.replace(out); // one undo step
     this.state.set_selected_range({ start: 0, end: 0 });
     notify({ title: `Replaced ${n} match${n > 1 ? "es" : ""}`, body: `${keyLabel("cmd-z")} undoes it`, level: "info", timeout: 2000 });
-    f.count = 0; f.hit = 0; cx.notify();
+    this.scanFind(out); f.hit = 0; cx.notify();
   }
 
   // ---- go to a line, merge conflicts, blame -------------------------------------------------
@@ -313,7 +437,7 @@ export class FileTab {
     const todo = i == null ? [...this.conflicts].reverse() : [this.conflicts[i]]; // back to front keeps earlier offsets valid
     for (const c of todo) if (c && text.slice(c.at, c.at + 7) === "<<<<<<<") text = text.slice(0, c.at) + pick(c) + text.slice(c.end);
     this.state.set_value(text);
-    this.dirty = text !== this.saved; this.mark(); this.scan(text); this.lines = (text.match(/\n/g)?.length ?? 0) + 1;
+    this.dirty = text !== this.saved; this.mark(); this.adopt(text);
     cx.notify();
   }
 
@@ -359,7 +483,7 @@ export class FileTab {
 
   async toggleBlame(cx) {
     this.blameOn = !this.blameOn;
-    localStorage.setItem("ce.blame", this.blameOn ? "1" : "0");
+    this.store.setItem("ce.blame", this.blameOn ? "1" : "0");
     if (this.blameOn && this.blame === null && !this.blameBusy) await this.toggleBlameLoad(cx);
     cx.notify();
   }
@@ -390,7 +514,7 @@ export class FileTab {
 
   // ---- outline: symbols by regex (symbols.js), filtered, click jumps to the line ----------------
   openOutline(cx) {
-    if (!this.state) return;
+    if (!this.state || this.partial) return;
     this.outlineOpen = true; this.outIn.set_value(""); this.outIn.focus(); cx.notify();
   }
 
@@ -449,7 +573,7 @@ export class FileTab {
         else {
           if (this.missing) { this.missing = false; changed = true; }
           if (disk !== this.saved) {
-            if (!this.dirty) { this.saved = disk; this.state.set_value(disk); this.diskChanged = false; this.lines = (disk.match(/\n/g)?.length ?? 0) + 1; this.scan(disk); }
+            if (!this.dirty) { this.saved = disk; this.state.set_value(disk); this.diskChanged = false; this.adopt(disk); }
             else this.diskChanged = true;
             changed = true;
           }
@@ -483,7 +607,7 @@ export class FileTab {
       try {
         const disk = await readTextFile(this.path, { on: this.on });
         if (disk !== null) {
-          this.saved = disk; this.state.set_value(disk); this.dirty = false; this.diskChanged = false; this.conflict = false; this.missing = false; this.error = null; this.mark();
+          this.saved = disk; this.state.set_value(disk); this.dirty = false; this.diskChanged = false; this.conflict = false; this.missing = false; this.error = null; this.mark(); this.adopt(disk);
         }
       } catch (e) { this.error = msg(e); }
       cx.notify();
@@ -508,18 +632,18 @@ export class FileTab {
 
   setSource(which, cx) {
     if (which === "git") this.hGit = !this.hGit; else this.hLocal = !this.hLocal;
-    localStorage.setItem("ce.hist.git", this.hGit ? "1" : "0"); localStorage.setItem("ce.hist.local", this.hLocal ? "1" : "0");
+    this.store.setItem("ce.hist.git", this.hGit ? "1" : "0"); this.store.setItem("ce.hist.local", this.hLocal ? "1" : "0");
     cx.spawn(async (cx) => { await this.loadHist(); cx.notify(); });
     cx.notify();
   }
 
   // Puts an old version into the editor (unsaved, so you can still look at it or undo).
   restore(e, cx) {
-    if (!this.state || this.on) return;
+    if (!this.state || this.readonly) return;
     cx.spawn(async (cx) => {
       const text = await versionText(e, this.path, this.on, readTextFile).catch(() => null);
       if (text == null) this.error = "Could not read that version";
-      else { this.state.set_value(text); this.error = null; this.dirty = text !== this.saved; this.mark(); this.scan(text); this.lines = (text.match(/\n/g)?.length ?? 0) + 1; }
+      else { this.state.set_value(text); this.error = null; this.dirty = text !== this.saved; this.mark(); this.adopt(text); }
       cx.notify();
     });
   }
@@ -533,13 +657,13 @@ export class FileTab {
       // Herdr can't hold a closing tab open, so unsaved edits go to local history instead of vanishing
       const kept = await keepText(this.path, this.state.value(), writeTextFile).catch(() => false);
       notify(kept ? { title: `Unsaved edits to ${this.name} kept`, body: "Reopen the file → ⋯ → History to get them back.", level: "warning", timeout: 8000 }
-        : { title: `Unsaved edits to ${this.name} were discarded`, body: "Secret-looking files are never copied to history.", level: "warning", timeout: 8000 });
+        : { title: `Unsaved edits to ${this.name} were discarded`, body: "Files that look secret (by name or content) are never copied to history.", level: "warning", timeout: 8000 });
     }
     setOpen(this.path, undefined); setDirty(this.path, false);
     this.find?.input.release();
     this.outIn?.release();
     this.state?.release();
-    this.hkb.release(); this.hScroll.release();
+    this.kb.release(); this.hkb.release(); this.hScroll.release();
   }
 
   render(cx) {
@@ -547,12 +671,12 @@ export class FileTab {
     const g = this.state && shared("code-editor.goto")?.[this.path];
     if (g && g.n !== this.gotoN) { this.gotoN = g.n; this.goto(g.line, g.sel, cx); }
     const t = palette(theme()), u = ui(t, ICON);
-    const root = v_flex().id("file-tab").size_full().relative().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
+    const root = v_flex().id("file-tab").track_focus(this.kb).size_full().relative().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
       .on_size_change((z, cx) => { if (Math.abs(z.width - this.width) > 40) { this.width = z.width; cx.notify(); } })
       .on_key_down((e, cx) => {
         const k = e.keystroke;
         if (k === "cmd-s" || k === "ctrl-s") { this.save(cx); cx.stop_propagation(); }
-        else if (k === "cmd-f" || k === "ctrl-f") { if (this.preview && !this.sep) { this.preview = false; } this.openFind(cx); cx.stop_propagation(); }
+        else if (k === "cmd-g" || k === "ctrl-g") { if (this.preview && !this.sep) { this.preview = false; } this.openFind(cx); cx.stop_propagation(); }
         else if (k === "alt-cmd-f" || k === "cmd-alt-f" || k === "ctrl-h") { if (this.preview && !this.sep) { this.preview = false; } this.openFind(cx, true); cx.stop_propagation(); }
         else if (k === "escape" && this.find) { this.closeFind(cx); cx.stop_propagation(); }
         else if ((k === "cmd-shift-v" || k === "ctrl-shift-v") && this.previewable) { this.togglePreview(cx); cx.stop_propagation(); }
@@ -591,10 +715,10 @@ export class FileTab {
       .children(shownParts.flatMap((p, k) => (k ? [chev(), seg(p, skip + k)] : [seg(p, skip + k)])));
     const bar = h_flex().flex_none().h(BAR).pl(GT).pr(8).gap(4).items_center().border_b(1).border_color(u.line).bg(t.surface)
       .child(crumbs)
-      .when(this.readonly && !!this.state, (el) => el.child(u.pill(this.on ? "remote · read-only" : this.doc ? "document · read-only" : this.partial ? "first 1 MB · read-only" : "read-only")))
+      .when(this.readonly && !!this.state, (el) => el.child(u.pill(this.on ? "remote · read-only" : this.doc ? "document · read-only" : this.partial ? "first 1 MB · read-only" : this.binary ? "binary · read-only" : "read-only")))
       .when(this.previewable && !!this.state, (el) => el.child(ghost("preview", this.preview ? "Source" : "Preview", this.preview ? "code" : "eye", (cx) => { this.togglePreview(cx); cx.notify(); }, { active: this.preview, keep: true, tip: (this.preview ? "Edit the source text" : this.sep ? "Show as a table" : "Show the rendered result") + ` (${keyLabel("cmd-shift-v")})` })))
-      .when(!!this.state && !this.sep && !this.json, (el) => el.child(u.popover("outline", ghost("outline-btn", "Outline", "list", () => {}, { active: this.outlineOpen, tip: `Symbols in this file (${keyLabel("cmd-alt-o")})` }),
-        this.outlinePanel(t, u), this.outlineOpen, (v, cx) => { if (v) this.openOutline(cx); else { this.outlineOpen = false; cx.notify(); } })))
+      .when(!!this.state && !this.sep && !this.json && !this.partial, (el) => el.child(u.popover("outline", ghost("outline-btn", "Outline", "list", () => {}, { active: this.outlineOpen, tip: `Symbols in this file (${keyLabel("cmd-alt-o")})` }),
+        this.outlineOpen ? this.outlinePanel(t, u) : div(), this.outlineOpen, (v, cx) => { if (v) this.openOutline(cx); else { this.outlineOpen = false; cx.notify(); } })))
       .when(this.doc || this.pdf || this.html, (el) => el.child(ghost("ext", this.html ? "Open in browser" : "Open in app", "external", () => this.openExternal(), { tip: "Open in the default app for this file type" })))
       .child(u.dropdown("more", "more", this.moreItems(), !!this.moreOpen, (v, cx) => { this.moreOpen = v; cx.notify(); }, { tip: "More: blame, history, wrap, reload, copy path", w: 230 }))
       .when(!this.readonly && !!this.state, (el) => el.child(ghost("save", this.saving ? "Saving…" : "Save", "save", (cx) => this.save(cx), { primary: true, keep: true, disabled: !this.dirty && !this.missing, tip: `Save to disk (${keyLabel("cmd-s")})` })));
@@ -611,7 +735,7 @@ export class FileTab {
         .child(sb(this.auto ? (this.dirty ? "Scratch · saving…" : "Scratch · saved automatically") : this.dirty ? "Unsaved changes" : this.picture ? "Image" : this.thumb ? "PDF" : this.readonly ? "Read-only" : "Saved", this.dirty ? t.warning : t.dim)))
       .when(!!this.state, (el) => el
         .when(this.blameOn, (el) => el.child(this.blameChip(t)))
-        .child(sb(`${this.lines} lines`))
+        .child(sb(`${this.lines} line${this.lines === 1 ? "" : "s"}`))
         .child(sb(this.indent?.tabs ? "Tabs" : `Spaces ${this.indent?.size ?? 2}`))
         // no encoding shown: readTextFile only hands back text, so we don't actually know it
         .child(sb(langName(this.name) ?? LABELS[this.lang] ?? "Plain Text", t.muted)));
@@ -625,7 +749,8 @@ export class FileTab {
       body = this.tableView(t);
     } else if (this.picture || (this.ext === "svg" && this.preview)) {
       body = v_flex().id("picture").flex_1().min_h(0).items_center().justify_center().p(24).overflow_y_scrollbar()
-        .child(image(this.path).max_w_full().max_h_full())
+        .when(!!this.imgShot, (el) => el.child(image(this.imgShot).max_w_full().max_h_full()))
+        .when(this.imgShot === "", (el) => el.child(div().text_color(t.dim).child(this.on ? "No preview for a remote picture." : "Could not load this picture.")))
         .child(div().pt(12).text_size(TYPE.meta).text_color(t.dim).child(this.name));
     } else if (this.json && this.preview && this.state) {
       body = this.jsonView(t, ghost);
@@ -647,9 +772,9 @@ export class FileTab {
     }
 
     const f = this.find, mono = settings().font_family;
-    const toggle = (id, label, on, tip, flip) => u.button(id, label, (cx) => { flip(); f.hit = 0; this.findNext(0, cx); }, { variant: "ghost", size: "sm", active: on, tip }).px(5).font_family(mono);
+    const toggle = (id, label, on, tip, flip) => u.button(id, label, (cx) => { flip(); this.findNext(0, cx); }, { variant: "ghost", size: "sm", active: on, tip }).px(5).font_family(mono);
     // soft fill, no border; a red border only when the pattern is bad or finds nothing
-    const miss = !!f && (f.bad || (!!f.input.value() && !f.count));
+    const miss = !!f && (f.bad || (!!f.input.value() && !f.ms.length));
     const box = (input, iconName, extra) => h_flex().flex_1().min_w(0).h(ROW.list).pr(3).gap(2).items_center().rounded(RADIUS.control).bg(u.soft)
       .border_1().border_color(input === f.input && miss ? t.danger : u.soft)
       .child(u.ico(iconName, 13).ml(8).text_color(t.dim))
@@ -660,18 +785,18 @@ export class FileTab {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation?.())
       .child(h_flex().gap(2).items_center()
         .when(!this.readonly, (el) => el.child(u.iconButton("f-rep", f.replace ? "chevron-down" : "chevron-right", (cx) => { f.replace = !f.replace; (f.replace ? f.rep : f.input).focus(); cx.notify(); }, { tip: f.replace ? "Hide replace" : `Replace (${REPLACE_KEY()})` })))
-        .child(box(f.input, "search", [toggle("f-cs", "Aa", f.cs, "Match case", () => { f.cs = !f.cs; }), toggle("f-re", ".*", f.re, "Regular expression ($1 works in Replace)", () => { f.re = !f.re; })]))
+        .child(box(f.input, "search", [toggle("f-cs", "Aa", f.cs, "Match case", () => { f.cs = !f.cs; }), toggle("f-w", "ab", f.word, "Whole word", () => { f.word = !f.word; }), toggle("f-re", ".*", f.re, "Regular expression ($1 works in Replace)", () => { f.re = !f.re; })]))
         .when(!!f.input.value(), (el) => el.child(div().flex_none().px(4).text_size(TYPE.meta).text_color(miss ? t.danger : t.dim)
-          .child(f.bad ? "Bad pattern" : f.count ? `${f.hit}/${f.count >= 9999 ? "9999+" : f.count}` : "No results")))
+          .child(f.bad ? "Bad pattern" : f.ms.length ? `${f.hit}/${f.ms.length >= 9999 ? "9999+" : f.ms.length}` : "No results")))
         .child(u.iconButton("f-prev", "arrow-up", (cx) => this.findNext(-1, cx), { tip: "Previous match (⇧Enter)" }))
         .child(u.iconButton("f-next", "arrow-down", (cx) => this.findNext(1, cx), { tip: "Next match (Enter)" }))
         .child(u.iconButton("f-close", "close", (cx) => this.closeFind(cx), { tip: "Close (Esc)" })))
       .when(f.replace && !this.readonly, (el) => el.child(h_flex().gap(4).items_center().pl(ROW.dense + 2)
         .child(box(f.rep, "undo"))
         .child(ghost("f-one", "Replace", "check", (cx) => this.replaceOne(cx), { keep: true, tip: "Replace this match and go to the next (Enter)" }))
-        .child(ghost("f-all", f.count ? `All ${f.count}` : "All", "check", (cx) => this.replaceAll(cx), { keep: true, tip: `Replace every match (${keyLabel("cmd-enter")}). ${keyLabel("cmd-z")} undoes it.` }))));
+        .child(ghost("f-all", f.ms.length ? `All ${f.ms.length}` : "All", "check", (cx) => this.replaceAll(cx), { keep: true, tip: `Replace every match (${keyLabel("cmd-enter")}). ${keyLabel("cmd-z")} undoes it.` }))));
     const resolver = this.conflicts.length > 0 && !this.rawMode && !this.on && !this.picture && !this.preview;
-    const main = v_flex().size_full().min_w(0).min_h(0).relative().child(resolver ? this.conflictView(t, ghost, u) : body)
+    const main = v_flex().size_full().min_w(0).min_h(0).relative().child(f?.ms.length && !this.preview ? this.findView(t) : resolver ? this.conflictView(t, ghost, u) : body)
       .when(!!findBar && !this.preview, (el) => el.child(findBar));
     return root.child(bar)
       .when(this.partial, (el) => el.child(banner("bn-partial", "info", "This file is over 1 MB: showing the first 1 MB, read-only.", [ghost("p-ext", "Open in app", "external", () => this.openExternal(), { keep: true })])))
@@ -689,15 +814,30 @@ export class FileTab {
       .child(status);
   }
 
+  // The route path quoted on the caret's line, only looked up while the menu is open.
+  route() {
+    if (!this.moreOpen || !this.state) return null;
+    const text = this.state.value(), at = this.state.selected_range().start;
+    const from = text.lastIndexOf("\n", at - 1) + 1, to = text.indexOf("\n", from);
+    return routeAt(text.slice(at ? from : 0, to < 0 ? text.length : to));
+  }
+
+  findInSpecs(query) {
+    setShared("api.find", { query, n: Date.now() });
+    run("layout.select", { stack: "panel-body", child: "api" }); run("layout.show", { id: "panel" });
+  }
+
   moreItems() {
     const toSource = () => { if (this.preview && !this.sep) this.preview = false; };
+    const route = this.route();
     return [
-        { id: "find", label: "Find in file", icon: "search", hint: keyLabel("cmd-f"), disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
+        ...(route ? [{ id: "specs", label: "Find in API Specs", icon: "search", tip: route, onClick: () => this.findInSpecs(route) }, { sep: true }] : []),
+        { id: "find", label: "Find in file", icon: "search", hint: keyLabel("cmd-g"), disabled: !this.state, onClick: (cx) => { toSource(); this.openFind(cx); } },
         { id: "replace", label: "Replace in file", icon: "replace", hint: REPLACE_KEY(), disabled: !this.state || this.readonly, onClick: (cx) => { toSource(); this.openFind(cx, true); } },
         { sep: true },
         { id: "hist", label: "History", icon: "history", on: !!this.histOn, disabled: !this.state || this.auto || this.doc, tip: "Earlier versions: git commits and your own saves", onClick: (cx) => this.toggleHist(cx) },
         { id: "blame", label: "Blame current line", icon: "blame", on: !!this.blameOn, disabled: !this.state || this.readonly || this.auto || this.preview, tip: "Who last changed the line under the cursor, in the status bar", onClick: (cx) => this.toggleBlame(cx) },
-        { id: "outline", label: "Outline", icon: "list", hint: keyLabel("cmd-alt-o"), disabled: !this.state, tip: "Functions, classes, types or headings in this file", onClick: (cx) => this.openOutline(cx) },
+        { id: "outline", label: "Outline", icon: "list", hint: keyLabel("cmd-alt-o"), disabled: !this.state || this.partial, tip: "Functions, classes, types or headings in this file", onClick: (cx) => this.openOutline(cx) },
         { id: "search", label: "Search in project", icon: "search", hint: keyLabel("cmd-shift-f"), onClick: () => { const sel = this.state?.selected_range(), v = sel ? this.state.value().slice(sel.start, sel.end) : ""; searchInExplorer(v.includes("\n") ? "" : v); } },
         { id: "test", label: "Run tests for this file", icon: "play", disabled: !!this.on || !canTest(this.path), tip: this.on ? "Only for files on this machine" : "Runs the tests that cover this file (go test, vitest/jest, rspec, pytest) in a new tab", onClick: () => runTestsFor(this.path) },
         { id: "wrap", label: "Wrap long lines", icon: "wrap", on: !!this.wrap, disabled: !this.state || this.preview, onClick: (cx) => { this.wrap = !this.wrap; this.state.set_soft_wrap(this.wrap); cx.notify(); } },
@@ -750,7 +890,7 @@ export class FileTab {
   }
 
   histPanel(t, u) {
-    const secret = !this.on && isSecret(this.path);
+    const secret = !this.on && (isSecret(this.path) || looksSecret(this.saved));
     const n = this.entries.length, sel = this.hsel;
     if (sel.sel != null && sel.sel >= n) sel.sel = n ? n - 1 : null;
     const open = (e) => openHistoryDiff(e, this.path, this.on, e.oldest ? "current" : "change");
@@ -771,7 +911,7 @@ export class FileTab {
           .child(div().truncate().text_size(TYPE.meta).text_color(t.dim).child(sub)))
         .when(hot, (el) => el
           .child(u.iconButton(`cmp-${id}`, "compare", () => openHistoryDiff(e, this.path, this.on, "current"), { tip: "Compare this version with the file as it is now" }))
-          .child(u.iconButton(`rst-${id}`, "undo", (cx) => this.restore(e, cx), { tip: "Load this version into the editor (not saved until you press Save)", disabled: !!this.on })));
+          .child(u.iconButton(`rst-${id}`, "undo", (cx) => this.restore(e, cx), { tip: "Load this version into the editor (not saved until you press Save)", disabled: this.readonly })));
     });
     const src = (id, label, on, tip, which) => u.button(id, label, (cx) => this.setSource(which, cx), { variant: "ghost", size: "sm", active: on, tip });
     return v_flex().id("hist").track_focus(this.hkb).on_key_down((e, cx) => keys(e, cx)).size_full().bg(t.surface)
@@ -783,7 +923,7 @@ export class FileTab {
       .when(this.histLoading && !rows.length, (el) => el.child(u.state({ kind: "loading" })))
       .when(!rows.length && !this.histLoading, (el) => el.child(u.empty({ icon: "history", title: "No earlier versions",
         body: !this.hGit && !this.hLocal ? "Turn on Git or Local above."
-          : secret ? "Local history is off for files that look secret (.env, keys, tokens). Git history still works."
+          : secret ? "Local history is off for files that look secret (by name or content). Git history still works."
           : "Git: this file has no commits yet. Local: every Save is kept here, so edit and save to start the list." })))
       .when(rows.length > 0, (el) => el.child(v_flex().id("hist-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.hScroll).py(4).gap(1).children(rows)));
   }

@@ -1,9 +1,9 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, ScrollHandle } from "gpui-base";
 import { exec, theme, window, openOverlay, shared, spaces, layout, watchFolder, run, nextCommand } from "herdr";
-import { msg, baseName, location, icon, openFile, openTabs, dirtyFiles } from "./common.js";
+import { msg, baseName, location, icon, openFile, openTabs, dirtyFiles, askFile } from "./common.js";
 import { Menu } from "./popups.js";
-import { tilde, ui, palette, mix, listKeys, TYPE, ROW, ICO, shx, unix, keyLabel, keyOf } from "./ui.js";
+import { tilde, ui, palette, mix, listKeys, TYPE, ROW, ICO, shx, unix, keyLabel, keyOf, localStore } from "./ui.js";
 import { FindPanel } from "./search.js";
 import { ago } from "./history.js";
 
@@ -17,16 +17,17 @@ const ICON = (n) => `mods/code-editor/icons/${n}.svg`;
 // ---- pure: `git status --porcelain=v1 -z --no-renames` → letters per absolute path (self-check loads this) ----
 // M modified, A added, D deleted, U untracked, ! conflict. `dirty` holds every folder above a change, up to `root`.
 export function parsePorcelain(out, top, root) {
-  const status = new Map(), dirty = new Set(), untracked = new Set();
+  const status = new Map(), dirty = new Set(), untracked = new Set(), ignored = new Set();
   for (const e of out.split("\0").filter(Boolean)) {
     const x = e[0], y = e[1];
+    if (x === "!") { ignored.add(`${top}/${e.slice(3)}`.replace(/\/$/, "")); continue; }
     let p = `${top}/${e.slice(3)}`, letter = x === "?" ? "U" : x !== " " ? x : y;
     if (x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D")) letter = "!";
     if (p.endsWith("/")) { p = p.slice(0, -1); if (letter === "U") untracked.add(p); }
     status.set(p, letter);
     for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/")) { p = p.slice(0, i); dirty.add(p); if (p === root) break; }
   }
-  return { status, dirty, untracked };
+  return { status, dirty, untracked, ignored };
 }
 // ---- end pure ----
 
@@ -46,10 +47,10 @@ export class Explorer {
     this.selPath = null; this.hitH = { sel: null }; this.hitsScroll = ScrollHandle.new();
     this.searchIn = InputState.new({ placeholder: "Search files and folders" });
     this.searchIn.on("change", (_e, cx) => this.onQuery(this.searchIn.value(), cx));
-    this.mode = "tree"; this.findP = new FindPanel(this); this.findN = shared("code-editor.find")?.n ?? 0;
+    this.mode = "tree"; this.store = localStore(cx); this.findP = new FindPanel(this); this.findN = shared("code-editor.find")?.n ?? 0;
     this.ensure(cx);
     // keys.json can bind `"cmd-shift-f": "code-editor.search"`; file tabs ask through shared "code-editor.find"
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "search") { this.openFind(null, cx); cx.notify(); } else if (c === "focus") { this.focusList(); cx.notify(); } } });
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "search") { this.openFind(null, cx); cx.notify(); } else if (c === "focus") { this.focusList(); cx.notify(); } else askFile(c); } });
     cx.timer.every(1000, (cx) => this.tick(cx));
   }
 
@@ -69,7 +70,7 @@ export class Explorer {
     const key = JSON.stringify([loc.cwd, loc.on]);
     if (key !== this.curKey) { const left = this.sessions.get(this.curKey); if (left) { left.index = null; left.indexAt = 0; } this.curKey = key; if (this.q) { this.q = ""; this.results = []; this.searchIn.set_value(""); } }
     if (this.sessions.has(key)) return;
-    const s = { root: loc.cwd, on: loc.on, dirs: new Map(), open: new Set(), ready: false, top: undefined, status: new Map(), dirty: new Set(), untracked: new Set() };
+    const s = { root: loc.cwd, on: loc.on, dirs: new Map(), open: new Set(), ready: false, top: undefined, status: new Map(), dirty: new Set(), untracked: new Set(), ignored: new Set() };
     this.sessions.set(key, s);
     if (this.sessions.size > 6) { const [k, old] = this.sessions.entries().next().value; old.watcher?.cancel?.(); this.sessions.delete(k); }
     s.boot = this.loadDir(s, s.root);
@@ -116,11 +117,11 @@ export class Explorer {
         s.top = g.code === 0 ? g.stdout.trim() : null;
       }
       if (!s.top) return false;
-      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--no-renames"], { cwd: s.root, on: s.on });
+      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--no-renames", "--ignored"], { cwd: s.root, on: s.on });
       if (r.code !== 0) return false;
-      const { status, dirty, untracked } = parsePorcelain(r.stdout, s.top, s.root);
-      const changed = JSON.stringify([...status]) !== JSON.stringify([...s.status]);
-      s.status = status; s.dirty = dirty; s.untracked = untracked;
+      const { status, dirty, untracked, ignored } = parsePorcelain(r.stdout, s.top, s.root);
+      const changed = JSON.stringify([...status, ...ignored]) !== JSON.stringify([...s.status, ...s.ignored]);
+      s.status = status; s.dirty = dirty; s.untracked = untracked; s.ignored = ignored;
       return changed;
     } catch { return false; }
   }
@@ -139,6 +140,12 @@ export class Explorer {
     if (own) return own;
     for (let p = path, i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/")) { p = p.slice(0, i); if (s.untracked.has(p)) return "U"; }
     return null;
+  }
+
+  // .gitignore'd itself or inside an ignored folder: drawn faded, like VS Code.
+  ignored(s, path) {
+    for (let p = path, i = p.length; i > 0; i = p.lastIndexOf("/")) { p = p.slice(0, i); if (s.ignored.has(p)) return true; }
+    return false;
   }
 
   async reloadAll(s) {
@@ -330,6 +337,7 @@ export class Explorer {
       const st = r.more ? null : this.statusOf(s, r.path);
       const nameColor = st && !r.dir ? stColor(st) : on || inTab ? t.foreground : t.muted;
       const lit = on || this.flash === r.path, picked = r.path === this.selPath;
+      const faded = !r.more && !st && this.ignored(s, r.path);
       const parts = r.depth ? this.rel(r.path).split("/") : [];
       const guides = Array.from({ length: r.depth }, (_, i) => div().w(11).h(ROW.list).flex_none().border_l(1)
         .border_color(`${s.root}/${parts.slice(0, i + 1).join("/")}` === hotDir ? guideHot : guide).ml(i === 0 ? 5 : 0));
@@ -339,8 +347,8 @@ export class Explorer {
         .children(guides)
         .child(div().w(ICO.ui).flex_none().flex().items_center().justify_center().text_color(picked || lit ? t.muted : t.dim)
           .child(r.dir ? svg(ICON(isOpen ? "chevron-down" : "chevron-right")).size(ICO.inline) : ""))
-        .child(r.more ? div().w(ICO.file) : image(icon(this.rel(r.path), r.dir, isOpen)).size(ICO.file).flex_none())
-        .child(div().flex_1().min_w(0).truncate().text_color(r.more ? t.dim : nameColor).child(r.name))
+        .child(r.more ? div().w(ICO.file) : image(icon(this.rel(r.path), r.dir, isOpen)).size(ICO.file).flex_none().when(faded, (el) => el.opacity(0.45)))
+        .child(div().flex_1().min_w(0).truncate().text_color(r.more ? t.dim : nameColor).when(faded, (el) => el.opacity(0.45)).child(r.name))
         .when(!!dirty[r.path], (el) => el.child(u.dot(t.warning)))
         .when(!r.more && !!st && !r.dir, (el) => el.child(div().flex_none().w(ICO.ui).text_size(TYPE.meta).font_semibold().text_color(stColor(st)).flex().justify_center().child(st)))
         .when(!r.more && r.dir && s.dirty.has(r.path), (el) => el.child(u.dot(t.warning, 5).mr(4).opacity(isOpen ? 0.5 : 0.9)));
@@ -383,7 +391,7 @@ export class Explorer {
           .child(div().flex_none().max_w("60%").truncate().font_medium().child(name))
           .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(dir));
       });
-      return root.child(header).child(u.progress(!!s.indexing)).child(searchBox)
+      return root.child(header).child(u.progress(!!s.indexing).mb(6)).child(searchBox)
         .when(!!s.indexing && !s.index, (el) => el.child(u.state({ kind: "loading", title: "Indexing…" })))
         .when(!hits.length && !!s.index, (el) => el.child(u.empty({ icon: "search", title: "No file or folder matches", body: "Every word must appear in the path." })))
         .when(hits.length > 0, (el) => el.child(v_flex().id("hits").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.hitsScroll).py(4)
@@ -410,7 +418,7 @@ export class Explorer {
       return list(e, cx);
     };
 
-    return root.child(header).child(u.progress(!s.ready)).child(searchBox)
+    return root.child(header).child(u.progress(!s.ready).mb(6)).child(searchBox)
       .when(!!this.error, (el) => el.child(u.banner("danger", this.error, [
         u.button("err-retry", "Retry", (cx) => { this.error = null; this.reloadAll(s).then(() => cx.notify()); }, { size: "sm", icon: "refresh" }),
         u.iconButton("err-x", "close", (cx) => { this.error = null; cx.notify(); }, { tip: "Dismiss" }),

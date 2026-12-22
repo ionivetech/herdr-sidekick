@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { exec, panes, spaces, run, theme } from "herdr";
-import { palette, ui, splitState, listKeys, GT, TYPE, ROW } from "./ui.js";
+import { exec, panes, spaces, run, theme, settings } from "herdr";
+import { palette, ui, splitState, listKeys, GT, TYPE, ROW, localStore } from "./ui.js";
 import { ICON, baseName, readHistory } from "./lib.js";
 import { graphKit, avatar } from "./graph.js";
 import { CommitTab } from "./commit.js";
@@ -22,9 +22,10 @@ export function openHistory(root, on, hash) {
 
 export class HistoryTab {
   init(cx, p) {
+    this.store = localStore(cx);
     this.root = p.history.root; this.on = p.history.on ?? null; this.want = p.history.hash ?? null;
-    this.commits = null; this.limit = STEP; this.error = null; this.loading = true; this.detail = null; this.detailHash = null;
-    this.st = splitState("history", 440); this.kb = cx.focus_handle(); this.list = { sel: null }; this.scroll = VirtualListScrollHandle.new();
+    this.commits = null; this.limit = STEP; this.error = null; this.loading = true; this.detail = null; this.detailHash = null; this.w = 0;
+    this.st = splitState(this.store, "history", 440); this.kb = cx.focus_handle(); this.list = { sel: null }; this.scroll = VirtualListScrollHandle.new();
     cx.spawn(async (cx) => this.load(cx));
   }
 
@@ -48,7 +49,7 @@ export class HistoryTab {
     this.list.sel = i;
     if (this.detailHash === c.hash) return;
     this.detailHash = c.hash; this.detail = new CommitTab();
-    this.detail.init(cx, { commit: { root: this.root, on: this.on, kind: "commit", ref: c.hash, subject: c.subject, author: c.author, when: c.when } });
+    this.detail.init(cx, { store: this.store, commit: { root: this.root, on: this.on, kind: "commit", ref: c.hash, subject: c.subject, author: c.author, when: c.when } });
     cx.notify();
   }
 
@@ -84,12 +85,16 @@ export class HistoryTab {
         onEnter: (i, cx) => { if (items[i] === MORE) this.more(cx); else this.select(i, cx); },
         onMove: (i, cx) => { this.scroll.scroll_to_item(i); if (items[i] !== MORE) this.select(i, cx); },
       }))
-      .child(div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
+      .child(div().relative().flex_none().mb(6).child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(this.loading))))
       .child(this.error ? u.state({ kind: "error", title: "Could not read the history", body: this.error, retry: (cx) => cx.spawn(async (cx) => this.load(cx)) })
         : !this.commits ? u.state({ kind: "loading", title: "Reading the history…" })
         : !all.length ? u.state({ icon: "branch", title: "No commits yet" }) : list);
     const right = this.detail ? this.detail.render(cx) : div().size_full().bg(t.background).flex().child(u.state({ kind: this.loading ? "loading" : "empty", title: this.loading ? "Loading…" : "Pick a commit." }));
-    return div().id("history-tab").size_full().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
-      .child(u.split("hs-split", this.st, left, right, { min: 280, max: 900 }));
+    // B9: the list gives way to the commit and its diff in a narrow tab
+    const max = this.w ? Math.max(280, Math.round(this.w * 0.55)) : 900;
+    if (this.w && this.w < 1200) this.st.w = Math.min(this.st.w, Math.max(280, Math.round(this.w * 0.36)));
+    return div().id("history-tab").size_full().min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
+      .on_size_change((z, cx) => { const w = z.width / (settings().zoom || 1); if (Math.abs(w - this.w) > 20) { this.w = w; cx.notify(); } })
+      .child(u.split("hs-split", this.st, left, right, { min: 280, max }));
   }
 }

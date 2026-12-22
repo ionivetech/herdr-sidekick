@@ -137,16 +137,17 @@ export default class Projects extends View {
     const bar = () => div().absolute().left(0).top(10).w(2).h(16).rounded(1).bg(t.accent);
     const list = v_flex().id("pj-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(6).py(4);
     const childOf = []; // pickable index -> child index, for scrolling the selection into view
-    let i = -1;
-    all.forEach((r, k) => {
+    const foot = v_flex().flex_none().px(6).py(4); // "Open folder…" stays put under the scrolling list
+    let i = -1, k = 0;
+    all.forEach((r) => {
       if ("head" in r) {
-        list.child(r.head ? u.section(r.head, { id: `pj-h-${k}` }).px(10).mt(4) : div().flex_none().my(6).h(1).bg(line));
+        if (r.head) { list.child(u.section(r.head, { id: `pj-h-${k}` }).px(10).mt(4)); k++; }
         return;
       }
-      const n = ++i, on = n === this.at, id = `pj-${k}`, show = on || this.hot === id;
+      const n = ++i, on = n === this.at, id = `pj-${n}`, show = on || this.hot === id;
       const canPin = r.kind === "space" || r.kind === "folder", canRemove = r.kind === "space" || r.recent;
-      childOf[n] = k;
-      list.child(h_flex().id(id).relative().flex_none().h(36).pl(10).pr(6).gap(10).items_center().rounded(RADIUS.control).cursor_pointer().when(on, (el) => el.bg(sel)).hover((x) => x.bg(on ? sel : t.hover))
+      if (r.kind !== "pick") childOf[n] = k++;
+      (r.kind === "pick" ? foot : list).child(h_flex().id(id).relative().flex_none().h(36).pl(10).pr(6).gap(10).items_center().rounded(RADIUS.control).cursor_pointer().when(on, (el) => el.bg(sel)).hover((x) => x.bg(on ? sel : t.hover))
         .on_hover((h, cx) => { if (h) this.hot = id; else if (this.hot === id) this.hot = null; cx.notify(); })
         .on_click((_e, cx) => { this.at = n; cx.spawn(async () => this.go(r)); })
         .when(on, (el) => el.child(bar()))
@@ -167,13 +168,14 @@ export default class Projects extends View {
         if (k === "escape") return this.close();
         if (!n) return;
         if (k === "down") this.at = (this.at + 1) % n; else if (k === "up") this.at = (this.at + n - 1) % n; else return;
-        this.scroll.scroll_to_item(childOf[this.at]); cx.notify();
+        if (childOf[this.at] != null) this.scroll.scroll_to_item(childOf[this.at]); cx.notify();
       })
       .child(h_flex().flex_none().h(52).pl(16).pr(10).gap(10).items_center()
         .child(u.ico("search", 16).text_color(t.dim))
         .child(Input.new(this.input).flex_1().h_full().text_size(TYPE.tab).text_color(t.foreground)))
       .child(div().flex_none().h(1).bg(line))
       .child(this.recent === null ? u.state({ kind: "loading", title: "Loading spaces…" }) : list)
+      .child(div().flex_none().h(1).bg(line)).child(foot)
       .child(h_flex().flex_none().h(32).px(16).gap(16).items_center().bg(mix(t.surface, t.foreground, 0.03)).text_size(TYPE.meta).text_color(t.dim)
         .child(hint("↵", "open")).child(hint("↑↓", "move")).child(hint("~/path", "open a folder")).child(hint("esc", "close")));
   }

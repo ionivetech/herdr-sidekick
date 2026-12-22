@@ -80,6 +80,7 @@ export function findOwnTab(mod, paneId, name, taken) {
 export function openFile(root, on, path, line, space, sel = null) {
   const name = baseName(path), id = openTabs()[path];
   if (line) patch("code-editor.goto", path, { line, sel, n: Date.now() });
+  setShared("code-editor.focus", { path, n: Date.now() });
   if (liveTab(id, "code-editor")) run("tab.select", { id });
   else run("tab.new", { name, mod: "code-editor", props: { file: path, root, on, line: line ?? null, sel }, ...(space ? { space } : {}) });
 }
@@ -103,6 +104,13 @@ export function revealInExplorer(path, on = null) {
   setShared("code-editor.reveal", { path, on, n: Date.now() });
   run("layout.select", { stack: "panel-body", child: "editor" });
   run("layout.show", { id: "panel" });
+}
+
+// keys.json "mod:code-editor" commands: the editor would eat these keys, so whichever copy of this mod
+// hears one passes it to the file tab on screen.
+export const FILE_KEYS = ["find-in-file", "replace-in-file", "outline", "preview"];
+export function askFile(command) {
+  if (FILE_KEYS.includes(command)) setShared("code-editor.key", { command, n: Date.now() });
 }
 
 // Closes the tabs for `path` (or everything under it), except ones with unsaved edits.

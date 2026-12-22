@@ -2,7 +2,7 @@
 
 ## See what your agent changed, check it, fix it and commit, without leaving Herdr.
 
-Sidekick is one Herdr layout and twelve small mods that sit beside your agents. A right panel holds Git, an Explorer, a Dev panel, Notes and an OpenAPI reader, and any of them opens full size as a tab. You read what the agent changed, run the checks, fix a line and commit without leaving the window.
+Sidekick is one Herdr layout and thirteen small mods that sit beside your agents. A right panel holds Git, an Explorer, a Dev panel, Notes and an OpenAPI reader, and any of them opens full size as a tab. You read what the agent changed, run the checks, fix a line and commit without leaving the window.
 
 It is not an IDE. It covers what a session with an agent needs: see the change, check it, make a small fix, commit. If you write most of your code by hand, keep your editor open.
 
@@ -48,6 +48,7 @@ Click a picture for what it does. The status bar also shows your [Claude and Cod
 | [Explorer and editor](#explorer-and-editor) | File tree, file tabs with find, outline and blame, project search | `code-editor` |
 | [Dev](#dev) | Scripts to run, ports in use, checker problems | `devtools` |
 | [API](#api) | Read the project's OpenAPI / Swagger file | `api-docs` |
+| [API Client](#api-client) | Call APIs like Bruno, saved per project | `requests` |
 | [Notes](#notes) | A checklist per space, sent to an agent in one click; scratch notes | `notes`, `scratch` |
 | [Quick open](#quick-open) | Any file by a few letters, or text search | `quick-open` |
 | [AI usage](#ai-usage) | Claude and Codex limits, reset time and pace in the status bar | `ai-usage` |
@@ -88,7 +89,7 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![A commit tab: the changed file and its diff side by side](docs/screenshots/06-commit.png)
 
-**After an agent works.** Review agent changes shows what changed since the agent started, file by file. Accept or revert each hunk; nothing is committed for you.
+**After an agent works.** Review agent changes shows what changed since the agent started, file by file. Accept or revert each hunk; nothing is committed for you. Line comments on a diff or a review hunk go to an agent through Notes.
 
 ### Explorer and editor
 
@@ -96,8 +97,9 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![A TypeScript file open in a tab beside the Explorer tree](docs/screenshots/07-explorer-editor.png)
 
-- **In a file:** find and replace (<kbd>⌘</kbd><kbd>F</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd>), outline, blame, file history and a merge-conflict resolver.
+- **In a file:** find and replace (<kbd>⌘</kbd><kbd>G</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd>) with every match marked in the code, outline, blame, file history and a merge-conflict resolver.
 - **Previews:** Markdown, CSV, JSON and HTML.
+- **Ignored files** are faded in the tree.
 - **Files:** create, rename and move; delete goes to the Trash.
 
 **Find in project.** <kbd>⌘</kbd><kbd>⇧</kbd><kbd>F</kbd> groups matches by file, and replaces across files after a confirmation.
@@ -110,9 +112,10 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![The Dev panel: package.json and Makefile tasks, and the Environment section folded](docs/screenshots/09-dev-tasks.png)
 
-- **Tasks:** one click runs scripts from package.json, Makefile, justfile, Taskfile, composer, deno, Rakefile, Cargo or Go. `.env` values stay hidden.
+- **Tasks:** one click runs scripts from package.json, Makefile, justfile, Taskfile, composer, deno, Rakefile, Cargo or Go. Each file's list folds, `.env` files show how many keys are missing or empty, and values stay hidden.
 - **Ports:** what is listening and which folder started it, with Stop.
 - **Problems:** runs tsc, eslint, go vet, golangci-lint or ruff. A click opens the file at the line and column, and the top bar shows the count.
+- A running task has **Stop** (Ctrl+C) and **Restart**. **Collapse all** folds the lists.
 
 ![Problems as a tab: four TypeScript errors grouped by file](docs/screenshots/10-problems.png)
 
@@ -122,11 +125,35 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![An endpoint in the API tab: the request body, a request example and the 201 response schema](docs/screenshots/11-api.png)
 
+The panel lists the spec; **API Client** opens the HTTP client, **Try it** opens it on an endpoint and **Copy curl** turns an endpoint into a command.
+
+### API Client
+
+**An HTTP client like Bruno, next to the code.** Open it from the API panel, **Test** on a port in Dev, or the command palette ("API Client").
+
+- Tabs for Overview (everything saved), Environments (`.env` keys, values masked) and each open call. Params / Body / Headers / Auth / Vars / Docs / Settings / History beside the response.
+- Paste a cURL command into the URL box to fill everything in. `:name` in the URL becomes a path value.
+- `{{name}}` comes from Vars, then from the picked `.env` file. Secrets typed as plain text are not saved; response bodies are never saved.
+- Saved per repository on this computer. Sends with `curl` (5 MB, http and https only). No scripts or tests.
+- <kbd>⌘</kbd><kbd>↵</kbd> send · <kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd> new · <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> environments (Ctrl+Enter, Alt+N, Alt+E elsewhere).
+
 ### Notes
 
-**The to-do list next to the agent.** <kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> keeps a checklist per space. Send a note to the running agent, or start a Claude or Codex tab with it as the prompt. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> opens scratch notes, kept for 7 days.
+**The to-do list next to the agent.** A note can remind you later, and Search looks through every space. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> keeps a checklist per space. Send a note to the running agent, or start a Claude or Codex tab with it as the prompt. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>O</kbd> opens scratch notes; one untouched for 7 days moves to a Trash folder. **Draft commit message** puts the checked notes in the Git commit box.
 
 ![The Notes panel with a checklist for the acme-shop space](docs/screenshots/12-notes.png)
+
+### How the mods connect
+
+| From | Action | To |
+|---|---|---|
+| Dev: a failed task or a problem | send | Notes, which asks which agent gets it |
+| Git: line comments | Send to agent | Notes |
+| Notes: checked items | Draft commit message | Git commit box |
+| Editor: on a route such as `/users/:id` | Find in API Specs | API panel, filtered |
+| API endpoint · a port in Dev | Try it · Test | API Client |
+| Dev `.env` choice | follows both ways | API Client |
+| API Client: nothing listening | Open Dev tasks | Dev panel |
 
 ### Quick open
 
@@ -175,14 +202,20 @@ Both scripts copy `mods/` and `layouts/` into your Herdr folder (`~/.config/herd
 | ⌘E | Alt+Shift+P | Switch space |
 | ⌘O / ⌘⇧O | Alt+Shift+O / Alt+Shift+S | Quick open / scratch notes |
 | ⌘⇧F | Alt+Shift+F | Find in project |
+| ⌘⇧P | Herdr's own | Command palette (bound to `app.palette` in `keys.json`) |
+| ⌘↵ · ⌥⌘N · ⌥⌘E | Ctrl+Enter · Alt+N · Alt+E | API Client: send · new · environments |
 | ⌘⇧G · ⌘⇧E · ⌘⇧R · ⌘⇧N · ⌘⇧A | Alt+Shift+G · E · R · N · A | Git · Explorer · Dev · Notes · API panel (press again to close) |
 | ⌥⌘B | Alt+Shift+B | Show or hide the right panel |
 | ⌘1…9 / ⌃1…9 | Alt+1…9 / Ctrl+1…9 | Go to space / tab |
 | ↑↓ Home End · ↵ · Esc | same | In any panel list: move, open, leave |
 | Space | same | Git Changes: stage or unstage the selected file |
 | ⇧F10 or ⌘. | Shift+F10 or Ctrl+. | Explorer: actions for the selected row |
-| ⌘S · ⌘F / ⌥⌘F | Ctrl+S · Ctrl+F / Ctrl+H | Save · find / replace in the open file |
+| ⌘S | Ctrl+S | Save the open file |
+| ⌘G / ⌥⌘F | Ctrl+G / Ctrl+H | Find / replace in the open file |
+| ⌥⌘O · ⌘⇧V | Ctrl+Alt+O · Ctrl+Shift+V | Outline · preview of the open file |
 | ⤢ in a panel header | same | Open that view as a big tab |
+
+Find, replace, outline and preview are bound under `mod:code-editor` in `keys.json` (the editor would otherwise swallow some of them), so they apply only while an Explorer or file view has the keyboard and leave Herdr's own keys alone. While find is open the code is read-only; click a line or press Esc to edit there.
 
 Hints inside the panels read your `keys.json`, so they show your own keys if you change them. The tab picker and command palette stay Herdr's.
 
@@ -198,13 +231,16 @@ Hints inside the panels read your `keys.json`, so they show your own keys if you
 
 ## Privacy and safety
 
-- **Local only.** The mods make no network calls of their own. Git fetch, pull and push run only when you click them.
+- **Network only when you ask.** The API Client sends a request (with `curl`) when you send one, including from Try it. Git fetch, pull and push run when you click them. The mods make no other network calls.
 - AI usage reads local files: `~/.claude/herdr-usage.json`, written by your statusline, and Codex's own session logs. They hold limits only, no tokens.
 - Git: discard, drop stash, delete branch, undo commit and merge abort need a second click. There is no `reset --hard`, force push or `clean -fd`.
+- Git: a commit is checked for conflict markers and likely secrets first, files with conflict markers are not staged, and Stage all leaves out new files that look like secrets.
 - Files: moves never overwrite, deletes go to the Trash, and a save fails rather than overwriting a file that changed on disk.
 - `.env` values stay hidden until you click, and hide again after 30 s. Local file history never copies secret-looking files.
 - **Projects you don't trust.** Nothing from a project runs on its own. Problems asks once per folder before its first Check, because linters and `tsc` load the project's own config and binaries. Tasks and tests run only when you click them. HTML files open as source, and render only when you ask for the preview.
 - Nothing is written outside the project through a symlinked folder, and git calls ignore a repo's `core.fsmonitor` setting.
+- Task output sent to an agent is masked for secrets. Masking and secret detection are pattern based: read what you send.
+- API Client requests are kept in Herdr's `shared` store (`app/shared.json`), which every installed mod can read. Secrets typed as plain text are removed before saving.
 
 ## Known limits
 
@@ -216,6 +252,8 @@ Hints inside the panels read your `keys.json`, so they show your own keys if you
 - Delete sends to the Trash on macOS. On Windows and Linux it deletes, after the same confirmation.
 - On Windows without WSL, Dev → Ports lists listening ports from `netstat` and cannot show each process's folder.
 - CSV previews show at most 20,000 rows and 60 columns.
+- Files over 1 MB open read-only and show the first 1 MB.
+- Herdr keeps a mod's `localStorage` per mod and per tab, so a choice made in one tab (such as trusting a folder for Problems) is asked again in another.
 
 ## Files
 
@@ -228,6 +266,7 @@ mods/
   code-editor    Explorer, file tabs, project search
   devtools       Dev panel: tasks, ports, problems
   api-docs       OpenAPI reader
+  requests       API Client (HTTP)
   notes          Notes panel
   scratch        scratch notes
   quick-open     go to file or text
@@ -244,8 +283,10 @@ The mods share state through Herdr's `shared` store and each other's icons, so i
 
 ### For maintainers
 
-- `extras/sync-from-live.sh` copies your live mods from `~/.config/herdr-app` into this repo, and copies `ui.js` into every mod first.
-- `node extras/self-check.mjs` checks every mod's syntax and runs the parser, YAML/OpenAPI, word-diff and colour-contrast tests.
+- `extras/sync-from-live.sh` copies your live mods from `~/.config/herdr-app` into this repo (copying `ui.js` into every mod first). It **overwrites the repo**: run it only when the live copy is the newer one.
+- Edit `ui.js` in `mods/git-panel/` and copy it to the other mods; `mods/requests/lib.js` is copied to `mods/api-docs/reqlib.js`.
+- Tests: `node extras/self-check.mjs`, `node mods/devtools/parse.test.mjs`, and `for f in extras/*.test.mjs; do node "$f" || break; done`. Then `herdr-app check mods/<name>`.
+- Use `localStore(cx)` from `ui.js`, not `localStorage`: after some `await`s Herdr runs a mod's code against another mod's store.
 
 ## License
 

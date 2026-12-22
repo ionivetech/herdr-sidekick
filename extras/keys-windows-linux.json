@@ -28,5 +28,15 @@
     "ctrl-7": "tab.select:7",
     "ctrl-8": "tab.select:8",
     "ctrl-9": "tab.select:9"
+  },
+  "mod:code-editor": {
+    "ctrl-g": "code-editor.find-in-file",
+    "ctrl-h": "code-editor.replace-in-file",
+    "ctrl-shift-v": "code-editor.preview"
+  },
+  "mod:requests": {
+    "ctrl-enter": "requests.send",
+    "alt-n": "requests.new",
+    "alt-e": "requests.environments"
   }
 }

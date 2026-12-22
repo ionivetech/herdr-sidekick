@@ -1,9 +1,10 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { exec, panes, spaces, run, theme, notify } from "herdr";
+import { exec, panes, spaces, run, theme, notify, settings } from "herdr";
 import { DiffTab } from "./diff.js";
-import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO } from "./ui.js";
+import { palette, ui, splitState, listKeys, GT, TYPE, ROW, ICO, localStore } from "./ui.js";
 import { ICON, baseName, fileIcon } from "./lib.js";
+import { friendly } from "./guard.js";
 
 // A commit or a stash in its own big tab, opened from the Git panel's History or Stashed list:
 // message and changed files on the left, the picked file's diff on the right (an embedded DiffTab).
@@ -11,7 +12,7 @@ import { ICON, baseName, fileIcon } from "./lib.js";
 
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];
 const SEP = "\x1f";
-const msgOf = (r) => (r.stderr || r.stdout || `git exited ${r.code}`).trim().split("\n").slice(-4).join("\n");
+const msgOf = friendly;
 const DONE = { "Checking out": "Checked out", "Cherry-picking": "Cherry-picked", Reverting: "Reverted" };
 const label = (s) => (s.kind === "commit" ? s.ref.slice(0, 7) : s.title ?? "stash");
 const tabName = (s) => { const sub = s.subject ?? ""; return `${label(s)} · ${sub.length > 40 ? `${sub.slice(0, 39)}…` : sub}`; };
@@ -25,9 +26,10 @@ export function openCommit(spec) {
 
 export class CommitTab {
   init(cx, p) {
-    this.s = p.commit; this.files = null; this.error = null; this.note = null; this.busy = null; this.menu = false;
+    this.store = p.store ?? localStore(cx); // a nested view reuses its parent's: it may be opened after an await
+    this.s = p.commit; this.files = null; this.error = null; this.note = null; this.busy = null; this.menu = false; this.ask = null; this.w = 0; this.h = 0;
     this.diff = null; this.diffPath = null; this.list = { sel: null };
-    this.st = splitState("commit", 360); this.kb = cx.focus_handle(); this.scroll = VirtualListScrollHandle.new();
+    this.st = splitState(this.store, "commit", 360); this.kb = cx.focus_handle(); this.scroll = VirtualListScrollHandle.new();
     cx.spawn(async (cx) => this.load(cx));
   }
 
@@ -75,7 +77,7 @@ export class CommitTab {
 
   act(name, args, cx) {
     if (this.busy) return;
-    this.busy = name; this.note = null; cx.notify();
+    this.busy = name; this.note = null; this.ask = null; cx.notify();
     cx.spawn(async (cx) => {
       const r = await this.git(args, false);
       if (r.code === 0) notify({ title: `${DONE[name] ?? name} ${label(this.s)}`, level: "success", timeout: 2500 }); else this.note = msgOf(r);
@@ -87,12 +89,13 @@ export class CommitTab {
     const t = palette(theme()), u = ui(t, ICON), s = this.s, files = this.files ?? [];
     const adds = files.reduce((n, f) => n + (f.add ?? 0), 0), dels = files.reduce((n, f) => n + (f.del ?? 0), 0);
     const busy = !!this.busy, focused = this.kb.is_focused();
+    const ask = (title, label, name, args) => (cx) => { this.ask = { title, label, name, args }; cx.notify(); };
     const actions = s.kind !== "commit" ? [] : [
       u.iconButton("copy-hash", "copy", (cx) => { cx.write_to_clipboard(this.full || s.ref); notify({ title: "Copied", body: this.full || s.ref, level: "info", timeout: 1500 }); }, { tip: "Copy the commit hash" }),
       u.dropdown("more-commit", "more", [
-        { id: "co", label: "Check out this commit", icon: "branch", disabled: busy, tip: "Look at the project as it was (detached HEAD)", onClick: (cx) => this.act("Checking out", ["switch", "--detach", s.ref], cx) },
-        { id: "pick", label: "Cherry-pick onto the current branch", icon: "plus", disabled: busy, onClick: (cx) => this.act("Cherry-picking", ["cherry-pick", s.ref], cx) },
-        { id: "rev", label: "Revert (new commit)", icon: "undo", disabled: busy, onClick: (cx) => this.act("Reverting", ["revert", "--no-edit", s.ref], cx) },
+        { id: "co", label: "Check out this commit", icon: "branch", disabled: busy, tip: "Look at the project as it was (detached HEAD)", onClick: ask("Check out this commit? HEAD leaves your branch.", "Check out", "Checking out", ["switch", "--detach", s.ref]) },
+        { id: "pick", label: "Cherry-pick onto the current branch", icon: "plus", disabled: busy, onClick: ask("Copy this commit onto the current branch?", "Cherry-pick", "Cherry-picking", ["cherry-pick", s.ref]) },
+        { id: "rev", label: "Revert (new commit)", icon: "undo", disabled: busy, onClick: ask("Add a commit that undoes this one?", "Revert", "Reverting", ["revert", "--no-edit", s.ref]) },
       ], this.menu, (o, cx) => { this.menu = o; cx.notify(); }, { tip: "More", w: 280 }),
     ];
     const header = u.header({
@@ -124,15 +127,25 @@ export class CommitTab {
 
     const left = v_flex().size_full().bg(t.surface).track_focus(this.kb)
       .on_key_down(listKeys(this.list, () => files.length, { onEnter: (i, cx) => this.select(i, cx), onMove: (i, cx) => { this.scroll.scroll_to_item(i); this.select(i, cx); } }))
-      .child(div().relative().flex_none().child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy))))
+      .child(div().relative().flex_none().mb(6).child(header).child(div().absolute().bottom(0).left(0).right(0).child(u.progress(busy))))
       .when(!!this.note, (el) => el.child(div().h(8).flex_none()).child(u.banner("danger", this.note, [u.iconButton("cm-note-x", "close", (cx) => { this.note = null; cx.notify(); }, { tip: "Dismiss" })], { id: "cm-note" })))
+      .when(!!this.ask, (el) => { const a = this.ask; return el.child(u.banner("warning", a.title, [u.confirm("cm-ask", a.label, true, (_v, cx) => { this.ask = null; cx.notify(); }, (cx) => this.act(a.name, a.args, cx))], { id: "cm-ask-bar" })); })
       .when(!!body, (el) => el.child(div().id("cm-msg").flex_none().max_h(160).px(GT).pb(10).overflow_y_scrollbar()
         .child(div().text_size(TYPE.body).text_color(t.muted).whitespace_normal().child(body))))
       .when(files.length > 0, (el) => el.child(u.section("Files", { count: files.length, action: h_flex().gap(6)
         .child(div().text_size(TYPE.meta).text_color(t.success).child(`+${adds}`)).child(div().text_size(TYPE.meta).text_color(t.danger).child(`−${dels}`)) })))
       .child(list);
+    // B9: in a narrow pane (small window, or inside History) the files go above the diff, which then gets the full width
+    const narrow = this.w > 0 && this.w < 860, listH = Math.max(180, Math.min(320, this.h * 0.4));
+    // The diff measured itself before this pane knew its own width (the split is then replaced by the stack), so
+    // it is told: otherwise it stays at the first, narrow width.
+    if (this.diff && this.w > 0) this.diff.width = narrow ? this.w : this.w - (this.st.folded ? 0 : this.st.w);
     const right = this.diff ? this.diff.render(cx) : div().size_full().bg(t.background);
-    return div().id("commit-tab").size_full().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
-      .child(u.split("cm-split", this.st, left, right, { min: 240, max: 640 }));
+    return div().id("commit-tab").size_full().min_w(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(TYPE.body)
+      .on_size_change((z, cx) => { const k = settings().zoom || 1, w = z.width / k, h = z.height / k; if (Math.abs(w - this.w) > 20 || Math.abs(h - this.h) > 40) { this.w = w; this.h = h; cx.notify(); } })
+      .child(narrow ? v_flex().size_full().min_w(0)
+        .child(div().flex_none().w_full().h(listH).border_b(1).border_color(u.line).child(left))
+        .child(div().flex_1().min_h(0).w_full().child(right))
+        : u.split("cm-split", this.st, left, right, { min: 240, max: 640 }));
   }
 }
