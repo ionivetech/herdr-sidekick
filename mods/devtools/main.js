@@ -77,6 +77,7 @@ export default class Dev extends View {
     this.argsIn = InputState.new({ placeholder: "Extra arguments, e.g. --watch" });
     // Env lives in Tasks as a folded section (fold remembered); an old `tab: "env"` opens it.
     this.envSec = want === "env" || !!store("dev.envSec");
+    this.open = store("dev.open") ?? {}; // {card id: open} for the cards the user has folded or unfolded
     this.envQIn = InputState.new({ placeholder: "Filter keys · click one to show it (30 s)" }); this.envQ = ""; this.envOpen = null; this.envShut = new Set();
     this.envQIn.on("change", (_e, cx) => { this.envQ = this.envQIn.value().trim().toLowerCase(); cx.notify(); });
     this.argsIn.on("change", (_e, cx) => { this.argsText = this.argsIn.value().trim(); cx.notify(); });
@@ -358,6 +359,12 @@ export default class Dev extends View {
       .on_key_down(listKeys(this.ks, () => this.K.length, { onEnter: (i, cx) => this.K[i]?.(cx), onEscape: (cx) => { this.ks.sel = null; this.stopping = null; cx.notify(); } }));
   }
 
+  // A card heading that folds its rows; the choice is remembered, and the keyboard walks it like any row.
+  foldHead(u, kf, id, title, { open, count, action }) {
+    const flip = (cx) => { this.open[id] = !open; store("dev.open", this.open); cx.notify(); };
+    return u.sel(u.section(title, { id, open, count, action, onClick: flip }).px(G - 6).hover((x) => x.bg(u.rowSel)), this.kr(flip), kf);
+  }
+
   renderTasks(t, ico, empty, u) {
     if (!this.tasksReady) return u.state({ kind: "loading", title: "Looking for tasks…" });
     if (!this.groups.length && !this.env.length) return empty("No tasks found", "Looks for package.json scripts, a Makefile or a justfile in this folder or up to 5 levels above it.");
@@ -375,11 +382,16 @@ export default class Dev extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(it.sub ?? ""))
           .when(hot, (el) => el.child(u.iconButton(`pin-${key}`, pinned ? "star-fill" : "star", (cx) => this.togglePin(key, cx), { tip: pinned ? "Unpin" : "Pin to the top" }).when(pinned, (b) => b.text_color(t.warning))));
     };
-    const pinned = this.groups.flatMap((g) => g.items.filter((it) => this.pins.has(keyOf(g, it))).map((it) => row(g, it)));
-    if (pinned.length) rows.push(u.card([u.section("Pinned", { count: pinned.length, id: "g-pinned" }), ...pinned], { id: "card-pinned" }));
+    // rows are built only for an open card: building one registers it for the keyboard, after its heading
+    const card = (id, title, list, make, action = null) => {
+      const open = this.open[id] ?? true, head = this.foldHead(u, kf, id, title, { open, count: list.length, action });
+      rows.push(u.card([head, ...(open ? list.map(make) : [])], { id: `card-${id}` }));
+    };
+    const pinned = this.groups.flatMap((g) => g.items.filter((it) => this.pins.has(keyOf(g, it))).map((it) => [g, it]));
+    if (pinned.length) card("g-pinned", "Pinned", pinned, ([g, it]) => row(g, it));
     for (const g of this.groups) {
       const left = g.items.filter((it) => !this.pins.has(keyOf(g, it)));
-      if (left.length) rows.push(u.card([u.section(g.label, { count: left.length, id: `g-${g.kind}`, action: g.pill ? u.pill(g.pill) : null }), ...left.map((it) => row(g, it))], { id: `card-${g.kind}` }));
+      if (left.length) card(`g-${g.kind}`, g.label, left, (it) => row(g, it), g.pill ? u.pill(g.pill) : null);
     }
     if (!this.groups.length) rows.push(div().px(G).py(10).text_size(TYPE.meta).text_color(t.dim).child("No tasks found in this folder."));
     return v_flex().flex_1().min_h(0)
@@ -490,16 +502,23 @@ export default class Dev extends View {
       cx.notify();
     };
     let any = false;
-    for (const f of this.env) {
+    for (const [n, f] of this.env.entries()) {
       const byKey = new Map(f.pairs.map((p) => [p.key, p]));
       const keys = [...f.pairs.map((p) => p.key), ...f.missing].filter((k) => !q || k.toLowerCase().includes(q));
       if (!keys.length) continue;
       any = true;
+      // only the first file starts open; a filter opens every file that matches
+      const fid = `env-${f.name}`, open = !!q || (this.open[fid] ?? n === 0);
       const { prefix, groups } = groupEnv(keys);
       // the shared prefix joins the heading (".ENV · VITE_ 71"); rows show the rest of the name
-      const items = [u.section(prefix ? `${f.name} · ${prefix}` : f.name, { count: keys.length, id: `env-${f.name}`,
-        action: f.template ? u.pill("template") : null })];
-      for (const g of groups) {
+      // what is wrong with the file shows on its heading, so a folded file still says so
+      const nEmpty = f.pairs.filter((p) => p.value === "").length;
+      const badges = h_flex().gap(4)
+        .when(f.missing.length > 0, (el) => el.child(u.pill(`${f.missing.length} missing`, { color: t.warning })))
+        .when(!f.template && nEmpty > 0, (el) => el.child(u.pill(`${nEmpty} empty`, { color: t.warning })))
+        .when(f.template, (el) => el.child(u.pill("template")));
+      const items = [this.foldHead(u, kf, fid, prefix ? `${f.name} · ${prefix}` : f.name, { open, count: keys.length, action: badges })];
+      for (const g of open ? groups : []) {
         const gid = `${f.name}/${g.name}`, shut = !!g.name && !q && this.envShut.has(gid);
         const flip = (cx) => { if (this.envShut.has(gid)) this.envShut.delete(gid); else this.envShut.add(gid); cx.notify(); };
         if (g.name) {
@@ -518,7 +537,7 @@ export default class Dev extends View {
           const act = (cx) => { if (missing || emptyV) return; if (f.template) { this.envOpen = this.envOpen === `tpl:${id}` ? null : `tpl:${id}`; cx.notify(); } else toggle(id, cx); };
           const hid = `e-${id}`, sel = this.kr(act), hot = this.hot === hid || sel;
           // one compact line; the value only shows when the row is opened (vault), icons only on hover / selection
-          items.push(u.sel(v_flex().id(hid).flex_none().px(G - 6).pl(g.name ? G + 10 : G - 6).cursor_pointer().hover((x) => x.bg(u.rowSel)), sel, kf).when(isOpen, (el) => el.pb(8))
+          items.push(u.sel(v_flex().id(hid).flex_none().px(G - 6).pl(G + ICO.inline + (g.name ? 14 : 0)).cursor_pointer().hover((x) => x.bg(u.rowSel)), sel, kf).when(isOpen, (el) => el.pb(8))
             .on_hover((h, cx) => { if (h) this.hot = hid; else if (this.hot === hid) this.hot = null; cx.notify(); })
             .tooltip(it.key).on_click((_e, cx) => act(cx))
             .child(h_flex().h(ROW.list).gap(8).items_center()

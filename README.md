@@ -111,7 +111,7 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![The Dev panel: package.json and Makefile tasks, and the Environment section folded](docs/screenshots/09-dev-tasks.png)
 
-- **Tasks:** one click runs scripts from package.json, Makefile, justfile, Taskfile, composer, deno, Rakefile, Cargo or Go. `.env` values stay hidden.
+- **Tasks:** one click runs scripts from package.json, Makefile, justfile, Taskfile, composer, deno, Rakefile, Cargo or Go. Each file's list folds, `.env` files show how many keys are missing or empty, and values stay hidden.
 - **Ports:** what is listening and which folder started it, with Stop.
 - **Problems:** runs tsc, eslint, go vet, golangci-lint or ruff. A click opens the file at the line and column, and the top bar shows the count.
 
