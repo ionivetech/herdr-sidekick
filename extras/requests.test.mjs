@@ -18,7 +18,14 @@ for (const bad of [{ url: "file:///etc/hosts" }, { url: "http://h", headers: "@/
   let threw = false; try { L.curlConfig(L.newRequest(bad)); } catch { threw = true; }
   is(threw, true, `rejects ${JSON.stringify(bad)}`);
 }
-is(L.fromOperation({ method: "get", path: "/u/{id}", server: "/v1", params: [{ in: "query", name: "page" }] }).url, "{{BASE_URL}}/v1/u/{{id}}", "from operation");
+is(L.fromOperation({ method: "get", path: "/u/{id}", server: "/v1", params: [{ in: "query", name: "page" }] }).url, "{{BASE_URL}}/v1/u/:id", "from operation");
+is(L.fromRows(L.toRows("a: 1\n# b: x:y")), "a: 1\n# b: x:y", "table rows round trip");
+const withIds = L.newRequest({ url: "http://h/u/:id/o/:oid", path: "id: {{who}}\noid: a b", vars: "who: {{me}}" });
+is(L.resolve(withIds, { me: "7" }).req.url, "http://h/u/7/o/a%20b", "path values and request vars");
+is(L.resolve(L.newRequest({ url: "http://h:80/u/:id" }), {}).missing, [":id"], "missing path value (a port is not one)");
+const pasted = L.parseCurl("curl -sS -X PUT 'https://h/x?a=1%202' \\\n -H 'Authorization: Bearer t' \\ -d '{\"n\":1}' -u me:pw");
+is([pasted.method, pasted.url, pasted.params, pasted.headers, pasted.body, pasted.auth.pass], ["PUT", "https://h/x", "a: 1 2", "Authorization: Bearer t", '{"n":1}', "pw"], "parse curl");
+is(L.parseCurl("https://h"), null, "not curl");
 
 if (process.platform !== "win32") {
   let got;

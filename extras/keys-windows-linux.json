@@ -33,5 +33,10 @@
     "ctrl-g": "code-editor.find-in-file",
     "ctrl-h": "code-editor.replace-in-file",
     "ctrl-shift-v": "code-editor.preview"
+  },
+  "mod:requests": {
+    "ctrl-enter": "requests.send",
+    "alt-n": "requests.new",
+    "alt-e": "requests.environments"
   }
 }

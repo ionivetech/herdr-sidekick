@@ -154,7 +154,7 @@ export default class ApiDocs extends View {
     else run("tab.new", { name: baseName(path), mod: "code-editor", props: { file: path, root: this.root, on: this.on, line } });
   }
 
-  // The chosen endpoint as a request for the Requests mod (and for curl).
+  // The chosen endpoint as a request for the API Client (the requests mod) and for curl.
   asRequest(o) {
     const { spec, m } = this.doc, body = requestBodies(spec, o)?.contents[0];
     const req = fromOperation({ method: o.method, path: o.path, server: m.servers[0], params: params(spec, o), body: body ? body.example ?? {} : null, type: body?.type, name: "" });
@@ -163,8 +163,8 @@ export default class ApiDocs extends View {
   openRequests(req = null) {
     const root = this.root;
     if (req) setShared("requests.open", { req, root, n: Date.now() });
-    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "Requests" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
-    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "Requests", mod: "requests", props: { requests: { root, req } } });
+    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "API Client" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
+    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "API Client", mod: "requests", props: { requests: { root, req } } });
   }
 
   // ---- shared pieces ----------------------------------------------------------------------------
@@ -306,7 +306,7 @@ export default class ApiDocs extends View {
     const op = m.ops.find((x) => x.key === this.sel);
     if (op) actions
       .child(u.button("api-curl", "Copy curl", (cx) => this.copy(curlCommand(this.asRequest(op)), "curl command", cx), { variant: "ghost", size: "sm", icon: "copy", tip: "Placeholders become $variables" }))
-      .child(u.button("api-try", "Try it", () => this.openRequests(this.asRequest(op)), { variant: "primary", size: "sm", tip: "Open this endpoint in Requests and send it" }));
+      .child(u.button("api-try", "Try it", () => this.openRequests(this.asRequest(op)), { variant: "primary", size: "sm", tip: "Open this endpoint in the API Client and send it" }));
     if (this.sel?.startsWith("schema ")) {
       const name = this.sel.slice(7), s = (m.v2 ? spec.definitions : spec.components?.schemas)?.[name];
       return body.child(h_flex().gap(10).items_center().child(div().flex_1().font_family(mono).text_size(TYPE.tab).font_semibold().child(name)).child(actions))
@@ -368,10 +368,10 @@ export default class ApiDocs extends View {
     // panel header: which spec file (a picker when there are several)
     const fileMenu = !this.tab && this.files?.length > 1 ? u.dropdown("api-file", "api", this.files.map((f) => ({ id: f, label: f, on: f === this.file, onClick: (cx) => this.pickFile(f, cx) })), this.menu, (v, cx) => { this.menu = v; cx.notify(); }, { label: baseName(this.file ?? ""), tip: "Another spec file", w: 320 }) : null;
     const retry = (cx) => { if (this.tab) cx.spawn(async (cx) => { await this.reload(); cx.notify(); }); else this.follow(cx, true); };
-    const head = u.header({ id: "api-hdr", title: this.doc?.m?.title || "API", tip: this.file ? tilde(this.file.startsWith("/") ? this.file : `${this.root}/${this.file}`) : "",
+    const head = u.header({ id: "api-hdr", title: this.doc?.m?.title || "API Specs", tip: this.file ? tilde(this.file.startsWith("/") ? this.file : `${this.root}/${this.file}`) : "",
       subtitle: this.file ? `${this.file}${this.doc?.m?.version ? ` · v${this.doc.m.version}` : ""}` : this.root ? tilde(this.root) : "",
       actions: [fileMenu, !this.tab && this.file ? u.openBig("api-big", () => openTab(this.file, this.root, this.on, null), "Open this API in a tab") : null,
-        !this.tab ? u.button("api-rq", "Requests", () => this.openRequests(), { variant: "ghost", size: "sm", tip: "Send HTTP requests" }) : null,
+        !this.tab ? u.button("api-rq", "API Client", () => this.openRequests(), { variant: "secondary", size: "sm", tip: "Call an API, like Postman or Bruno" }) : null,
         u.iconButton("api-refresh", "refresh", retry, { tip: "Read again", loading: this.loading })].filter(Boolean) });
     if (!this.tab) {
       root.child(head);

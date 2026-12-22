@@ -286,12 +286,12 @@ export default class Dev extends View {
     this.runTask(group, item, cx, true);
   }
 
-  // Opens the Requests tab on a request (a listening port here).
+  // Opens the API Client tab on a call (a listening port here).
   tryRequest(req) {
     const root = this.tasksDir ?? this.loc().cwd;
     setShared("requests.open", { req, root, n: Date.now() });
-    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "Requests" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
-    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "Requests", mod: "requests", props: { requests: { root, req } } });
+    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.name === "API Client" && panes().some((p) => p.tab === t.id && p.mod === "requests"));
+    if (tab) run("tab.select", { id: tab.id }); else run("tab.new", { name: "API Client", mod: "requests", props: { requests: { root, req } } });
   }
 
   // Finds the tab we just opened (tab.new returns nothing) so a second click selects it.
@@ -498,7 +498,7 @@ export default class Dev extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(c ?? ""))
         .when(hot && !armed, (el) => el
           .child(u.iconButton(`o-${id}`, "external", () => browse(p), { disabled: !!loc.on, tip: `Open http://localhost:${p.port}` }))
-          .child(u.button(`rq-${id}`, "Request", () => this.tryRequest({ name: `GET localhost:${p.port}`, method: "GET", url: `http://localhost:${p.port}/` }), { size: "sm", variant: "ghost", disabled: !!loc.on, tip: "Send a request to it in Requests" }))
+          .child(u.button(`rq-${id}`, "Test", () => this.tryRequest({ name: `GET localhost:${p.port}`, method: "GET", url: `http://localhost:${p.port}/` }), { size: "sm", variant: "ghost", disabled: !!loc.on, tip: "Call it in the API Client" }))
           .child(u.iconButton(`c-${id}`, "copy", (cx) => this.copy(`localhost:${p.port}`, cx), { tip: "Copy address" })))
         // stopping a process can't be undone: the first click arms, the second sends SIGTERM; Force (SIGKILL) only once armed
         .when(armed, (el) => el.child(u.link(`k-${id}`, "Force", (cx) => this.stop(p, "KILL", cx), { color: t.danger, tip: "Kill it now (SIGKILL)" })))

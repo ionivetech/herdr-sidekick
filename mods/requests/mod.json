@@ -1,9 +1,19 @@
 {
   "name": "requests",
   "version": "0.1.0",
-  "title": "Requests",
-  "description": "Send HTTP requests like Bruno: saved per project, variables from .env, opened from the API viewer and the Ports list",
+  "title": "API Client",
+  "description": "An HTTP client like Bruno: saved per project, variables from .env, opened from the API panel and the Ports list",
   "place": "none",
   "focusable": true,
-  "palette": [{ "title": "Requests: send HTTP requests", "command": "tab.new", "args": { "name": "Requests", "mod": "requests" }, "words": "api http curl bruno postman rest" }]
+  "palette": [
+    {
+      "title": "API Client: send HTTP calls",
+      "command": "tab.new",
+      "args": {
+        "name": "API Client",
+        "mod": "requests"
+      },
+      "words": "api http curl bruno postman rest requests"
+    }
+  ]
 }

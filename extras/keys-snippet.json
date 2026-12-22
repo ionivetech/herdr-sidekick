@@ -35,5 +35,10 @@
     "cmd-alt-f": "code-editor.replace-in-file",
     "cmd-alt-o": "code-editor.outline",
     "cmd-shift-v": "code-editor.preview"
+  },
+  "mod:requests": {
+    "cmd-enter": "requests.send",
+    "cmd-alt-n": "requests.new",
+    "cmd-alt-e": "requests.environments"
   }
 }

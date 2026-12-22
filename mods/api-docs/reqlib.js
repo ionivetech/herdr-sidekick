@@ -1,9 +1,11 @@
 // Request logic with no Herdr calls, so self-check can run it. api-docs/reqlib.js is a copy (sync-from-live.sh).
-// A request: { name, method, url, params, headers, body, auth: { type, token, user, pass } };
-// params and headers are "key: value" lines, "#" switches a line off.
+// A request: { id, name, method, url, params, path, headers, vars, body, docs, auth, desc, settings, history };
+// params, path, headers and vars are "key: value" lines, "#" switches a line off. :name in the URL is a path value.
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-export const newRequest = (over = {}) => ({ name: "", method: "GET", url: "", params: "", headers: "", body: "", ...over, auth: { type: "none", token: "", user: "", pass: "", ...over.auth } });
+export const newRequest = (over = {}) => ({ name: "", method: "GET", url: "", params: "", path: "", headers: "", vars: "", body: "", docs: "", desc: {}, history: [], ...over,
+  id: over.id || `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+  auth: { type: "none", token: "", user: "", pass: "", ...over.auth }, settings: { timeout: 30, follow: false, ...over.settings } });
 
 const VAR = /\{\{\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\}\}/g;
 const SECRET = /auth|token|secret|passw|cookie|api[-_]?key|private[-_]?key/i;
@@ -21,13 +23,31 @@ export function envPairs(text) {
 }
 
 export const lines = (text) => String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
-  .map((l) => { const i = l.indexOf(":"); return i < 0 ? [l, ""] : [l.slice(0, i).trim(), l.slice(i + 1).trim()]; });
+  .map((l) => { const i = l.indexOf(":"); return i < 0 ? [l, ""] : [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }).filter(([k]) => k);
+
+// The table editor's rows ↔ the stored text.
+export const toRows = (text) => String(text ?? "").split("\n").filter((l) => l.trim()).map((l) => {
+  const on = !l.trim().startsWith("#"), bare = l.trim().replace(/^#\s*/, ""), i = bare.indexOf(":");
+  return { on, name: (i < 0 ? bare : bare.slice(0, i)).trim(), value: i < 0 ? "" : bare.slice(i + 1).trim() };
+});
+export const fromRows = (rows) => rows.filter((r) => r.name || r.value).map((r) => `${r.on ? "" : "# "}${r.name}: ${r.value}`).join("\n");
+
+export const pathNames = (url) => [...new Set([...String(url ?? "").replace(/^[a-z]+:\/\/[^/]*/i, "").split("?")[0].matchAll(/\/:([A-Za-z_]\w*)/g)].map((m) => m[1]))];
+function withPath(url, path, value) {
+  const given = new Map(lines(path));
+  return pathNames(url).reduce((u, n) => (given.get(n) ? u.replace(new RegExp(`/:${n}(?![\\w])`, "g"), () => `/${value(given.get(n))}`) : u), url);
+}
 
 // {{name}} → the value from `env`; names it can't fill are collected in `missing`.
 export function resolve(req, env) {
   const missing = new Set();
-  const fill = (s) => String(s ?? "").replace(VAR, (all, k) => (env && Object.hasOwn(env, k) ? env[k] : (missing.add(k), all)));
-  const r = { ...req, url: fill(req.url), params: fill(req.params), headers: fill(req.headers), body: fill(req.body), auth: { ...req.auth, token: fill(req.auth.token), user: fill(req.auth.user), pass: fill(req.auth.pass) } };
+  const lookup = (vars) => (s) => String(s ?? "").replace(VAR, (all, k) => (vars && Object.hasOwn(vars, k) ? vars[k] : (missing.add(k), all)));
+  // the request's own vars win over .env, and may use it
+  const own = Object.fromEntries(lines(req.vars).map(([k, v]) => [k, lookup(env)(v)]));
+  const fill = lookup({ ...env, ...own });
+  const path = fill(req.path), url = withPath(fill(req.url), path, encodeURIComponent);
+  for (const n of pathNames(url)) missing.add(`:${n}`);
+  const r = { ...req, url, path, params: fill(req.params), headers: fill(req.headers), body: fill(req.body), auth: { ...req.auth, token: fill(req.auth.token), user: fill(req.auth.user), pass: fill(req.auth.pass) } };
   return { req: r, missing: [...missing] };
 }
 
@@ -57,12 +77,14 @@ export function curlConfig(r) {
   }
   if (r.auth.type === "basic") out.push(`user = ${q(`${r.auth.user}:${r.auth.pass}`)}`);
   if (r.body && r.method !== "GET" && r.method !== "HEAD") out.push(`data-raw = ${q(r.body)}`);
+  out.push(`max-time = ${Math.min(300, Math.max(1, Math.round(+r.settings?.timeout) || 30))}`);
+  if (r.settings?.follow) out.push("location", "max-redirs = 10");
   return out.join("\n") + "\n";
 }
 
 // $1 = the config file (removed at once after curl read it). Prints "code seconds bytes", headers, body.
 export const SEND = `f="$1"; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d" "$f"' EXIT
-m=$(curl -sS --max-time 30 --max-filesize 5000000 -D "$d/h" -o "$d/b" -w '%{http_code} %{time_total} %{size_download}' -K "$f"); c=$?
+m=$(curl -sS --max-filesize 5000000 -D "$d/h" -o "$d/b" -w '%{http_code} %{time_total} %{size_download}' -K "$f"); c=$?
 [ $c = 0 ] || exit $c
 printf '%s\\n\\036' "$m"; cat "$d/h" 2>/dev/null; printf '\\036'; head -c 200000 "$d/b" 2>/dev/null; true`;
 
@@ -81,7 +103,8 @@ export function curlCommand(r) {
   };
   // the URL keeps its variables, so the query is joined by hand (encoding would break them)
   const query = lines(r.params).map(([k, v]) => `${k}=${/\{\{/.test(v) ? v : encodeURIComponent(v)}`).join("&");
-  const url = query ? `${r.url}${r.url.includes("?") ? "&" : "?"}${query}` : r.url;
+  const base = withPath(r.url, r.path, (v) => v).replace(/\/:([A-Za-z_]\w*)/g, "/{{$1}}");
+  const url = query ? `${base}${base.includes("?") ? "&" : "?"}${query}` : base;
   const out = [`curl -X ${r.method} ${word(url)}`, ...headerList(r).map(([k, v]) => `-H ${word(`${k}: ${v}`)}`)];
   if (r.auth.type === "basic") out.push(`-u ${word(`${r.auth.user}:${r.auth.pass}`)}`);
   if (r.body && r.method !== "GET" && r.method !== "HEAD") out.push(`--data-raw ${word(r.body)}`);
@@ -97,7 +120,7 @@ export function redact(r) {
   }).join("\n");
   const url = String(r.url ?? "").replace(/:\/\/[^/@\s]+@/, "://").replace(/([?&])([^=&#]+)=([^&#]*)/g, (all, s, k, v) => (SECRET.test(k) ? `${s}${k}=${keep(v)}` : all));
   const body = String(r.body ?? "").replace(/("([^"\\]*)"\s*:\s*)"((?:[^"\\]|\\.)*)"/g, (all, head, k, v) => (SECRET.test(k) ? `${head}"${keep(v)}"` : all));
-  return { ...r, url, params: kv(r.params), headers: kv(r.headers), body, auth: { ...r.auth, token: keep(r.auth.token), pass: keep(r.auth.pass) } };
+  return { ...r, url, params: kv(r.params), path: kv(r.path), headers: kv(r.headers), vars: kv(r.vars), body, auth: { ...r.auth, token: keep(r.auth.token), pass: keep(r.auth.pass) } };
 }
 
 // An operation from an OpenAPI file as a request: {{variables}} where the file has placeholders.
@@ -107,9 +130,43 @@ export function fromOperation({ method, path, server, params = [], body = null, 
   const line = (p) => `${p.required ? "" : "# "}${p.name}: ${sample(p)}`;
   return newRequest({
     name: name || `${method.toUpperCase()} ${path}`, method: method.toUpperCase(),
-    url: base + path.replace(/\{([^}]+)\}/g, "{{$1}}"),
+    url: base + path.replace(/\{([^}]+)\}/g, ":$1"),
+    path: params.filter((p) => p.in === "path").map((p) => line({ ...p, required: true })).join("\n"),
     params: params.filter((p) => p.in === "query").map(line).join("\n"),
     headers: [...params.filter((p) => p.in === "header").map(line), ...(body != null ? [`Content-Type: ${type}`] : [])].join("\n"),
     body: body == null ? "" : typeof body === "string" ? body : JSON.stringify(body, null, 2),
   });
+}
+
+// A pasted `curl …` command as request fields, or null when it isn't one.
+export function parseCurl(cmd) {
+  if (!/^\s*curl\s/.test(cmd)) return null;
+  const words = [];
+  let word = null, quote = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (quote) { if (c === quote) quote = null; else if (c === "\\" && quote === '"' && '"\\$`'.includes(cmd[i + 1])) word += cmd[++i]; else word += c; }
+    else if (c === "'" || c === '"') { quote = c; word ??= ""; }
+    else if (c === "\\" && /\s/.test(cmd[i + 1] ?? "")) i++; // line continuation (the URL box may have eaten the newline)
+    else if (/\s/.test(c)) { if (word !== null) words.push(word); word = null; }
+    else word = (word ?? "") + (c === "\\" ? cmd[++i] ?? "" : c);
+  }
+  if (word !== null) words.push(word);
+  const headers = [], data = [], auth = {};
+  let method = null, url = "";
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i], next = () => words[++i] ?? "";
+    if (w === "-X" || w === "--request") method = next().toUpperCase();
+    else if (w === "-H" || w === "--header") { const h = next(), k = h.indexOf(":"); if (k > 0) headers.push(`${h.slice(0, k).trim()}: ${h.slice(k + 1).trim()}`); }
+    else if (["-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode"].includes(w)) data.push(next());
+    else if (w === "-u" || w === "--user") { const [u, ...p] = next().split(":"); Object.assign(auth, { type: "basic", user: u, pass: p.join(":") }); }
+    else if (w === "-I" || w === "--head") method = "HEAD";
+    else if (w === "--url") url = next();
+    else if (["-o", "-A", "-e", "-b", "-m", "--output", "--user-agent", "--referer", "--cookie", "--max-time", "--connect-timeout"].includes(w)) next();
+    else if (!w.startsWith("-") && !url) url = w;
+  }
+  const [base, query = ""] = url.split("?"), dec = (v) => { try { return decodeURIComponent(v.replace(/\+/g, " ")); } catch { return v; } };
+  return { method: method ?? (data.length ? "POST" : "GET"), url: base, headers: headers.join("\n"), body: data.join("&"),
+    params: query.split("&").filter(Boolean).map((p) => { const k = p.indexOf("="); return `${dec(k < 0 ? p : p.slice(0, k))}: ${k < 0 ? "" : dec(p.slice(k + 1))}`; }).join("\n"),
+    ...(auth.type ? { auth } : {}) };
 }

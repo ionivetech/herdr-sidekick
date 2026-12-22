@@ -111,7 +111,7 @@ Keys are the macOS ones; Windows and Linux use Alt+Shift (see `extras/keys-windo
       - `ai-usage`: ai-usage, 300 px
 - **Mods:**
   - In the layout: tabs-graph, git-panel, code-editor, devtools, notes, api-docs, ai-usage.
-  - `requests` is not in the layout: it opens as a tab (API "Try it", a port in Dev, or the palette). Its `lib.js` is copied to `api-docs/reqlib.js`.
+  - `requests` is not in the layout: it opens as a tab named "API Client" (button or "Try it" in the API panel, "Test" on a port in Dev, or the palette). Keys under `mod:requests`: ⌘↵ send, ⌥⌘N new, ⌥⌘E environments. Its `lib.js` is copied to `api-docs/reqlib.js`.
   - Overlays: `projects` (space switcher), `quick-open`, `scratch`.
   - `pane-header`: a copy of Herdr's `pane` header mod, set as the main tab pane's header. A mod pane shows its tab's name instead of the mod ID.
   - `devicons` (file icons).

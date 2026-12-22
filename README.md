@@ -48,7 +48,7 @@ Click a picture for what it does. The status bar also shows your [Claude and Cod
 | [Explorer and editor](#explorer-and-editor) | File tree, file tabs with find, outline and blame, project search | `code-editor` |
 | [Dev](#dev) | Scripts to run, ports in use, checker problems | `devtools` |
 | [API](#api) | Read the project's OpenAPI / Swagger file | `api-docs` |
-| [Requests](#requests) | Send HTTP requests, saved per project | `requests` |
+| [API Client](#api-client) | Call APIs like Bruno, saved per project | `requests` |
 | [Notes](#notes) | A checklist per space, sent to an agent in one click; scratch notes | `notes`, `scratch` |
 | [Quick open](#quick-open) | Any file by a few letters, or text search | `quick-open` |
 | [AI usage](#ai-usage) | Claude and Codex limits, reset time and pace in the status bar | `ai-usage` |
@@ -125,16 +125,17 @@ Every commit opens as a tab: its files on the left, the diff on the right.
 
 ![An endpoint in the API tab: the request body, a request example and the 201 response schema](docs/screenshots/11-api.png)
 
-**Try it** opens the endpoint in Requests; **Copy curl** turns it into a command.
+The panel lists the spec; **API Client** opens the HTTP client, **Try it** opens it on an endpoint and **Copy curl** turns an endpoint into a command.
 
-### Requests
+### API Client
 
-**An HTTP client next to the code.** Open it from the API panel, a port in Dev, or the command palette ("Requests").
+**An HTTP client like Bruno, next to the code.** Open it from the API panel, **Test** on a port in Dev, or the command palette ("API Client").
 
-- Requests are saved per project folder on this computer. Params and headers are one `key: value` per line; `#` switches a line off.
-- `{{NAME}}` is filled from the `.env` file you pick. Secrets typed as plain text are not saved; responses are never saved.
-- Sends with `curl` (30 s, 5 MB, http and https only, redirects are shown, not followed). This computer only.
-- **Copy curl** turns `{{NAME}}` into `$NAME`; **To Notes** keeps the method, URL and status.
+- Tabs for Overview (everything saved), Environments (`.env` keys, values masked) and each open call. Params / Body / Headers / Auth / Vars / Docs / Settings / History beside the response.
+- Paste a cURL command into the URL box to fill everything in. `:name` in the URL becomes a path value.
+- `{{name}}` comes from Vars, then from the picked `.env` file. Secrets typed as plain text are not saved; response bodies are never saved.
+- Saved per repository on this computer. Sends with `curl` (5 MB, http and https only). No scripts or tests.
+- <kbd>⌘</kbd><kbd>↵</kbd> send · <kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd> new · <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> environments (Ctrl+Enter, Alt+N, Alt+E elsewhere).
 
 ### Notes
 
@@ -246,7 +247,7 @@ mods/
   code-editor    Explorer, file tabs, project search
   devtools       Dev panel: tasks, ports, problems
   api-docs       OpenAPI reader
-  requests       HTTP client
+  requests       API Client (HTTP)
   notes          Notes panel
   scratch        scratch notes
   quick-open     go to file or text
